@@ -41,3 +41,19 @@ python -m unittest discover -s tests -p test_vehicle_cuboid.py
 
 実映像で、重なり時の誤空車、角度、底面誤差、ID切替、FPSを従来方式と比較してから
 満空判定に採用する。しきい値や車体寸法は暫定値。
+
+## TrackTrackとの比較
+Ultralytics 8.4.63以降の公式TrackTrack設定を使用する。既存requirements.txtは8.4.178。
+--tracker tracktrack を上のmonitor.pyコマンドに追加すると、同じ学習済みモデルで
+TrackTrack + StableIdMatcher + 3Dボックスを比較できる。--tracker botsort で
+既存の駐車場向けBoT-SORT、--tracker bytetrack でByteTrack。省略時はconfig.jsonの
+従来設定のまま。monitorの明示切替はdry-run専用。
+
+日光の区画なし実験は「道の駅日光_TrackTrackを確認.cmd」から開始できる。
+この起動方法は全フレーム解析、輪郭と追跡IDの確認のみ（3Dと区画判定はmonitor.py側）。
+PowerShellの場合は start_nikko_segmentation.ps1 -Tracker TrackTrack -AllFrames。
+公式YAMLが現在のvenvにない場合は中止する。別方式に自動で切り替えない。
+ReIDは公式デフォルト（無効）のままで、追加モデルの導入は行わない。
+公式実装のセグメンテーション追跡ではdetect/OBB専用のraw-prediction hookと
+同じ挙動を保証しない。性能は正解ラベル付き映像で比較する。
+参照: https://docs.ultralytics.com/modes/track/

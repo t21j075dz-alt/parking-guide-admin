@@ -795,6 +795,8 @@ def main():
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
     parser.add_argument("--preview", action="store_true", help="検知範囲と状態を表示する")
     parser.add_argument("--dry-run", action="store_true", help="クラウドに書き込まず試す")
+    parser.add_argument("--tracker", choices=("config", "botsort", "bytetrack", "tracktrack"),
+                        default="config", help="追跡方式の比較（config=従来設定、変更はdry-run専用）")
     parser.add_argument("--vehicle-cuboid", action="store_true",
                         help="3D車両ボックスの比較実験（dry-run専用、満空判定は変更しない）")
     parser.add_argument("--segmentation-preview", action="store_true",
@@ -825,6 +827,8 @@ def main():
     parser.add_argument("--verified-empty", default="",
                         help="録画の冒頭で目視確認した空き区画ID（カンマ区切り、省略可能）")
     args = parser.parse_args()
+    if args.tracker != "config" and not args.dry_run:
+        parser.error("--tracker override requires --dry-run")
     if args.vehicle_cuboid:
         if not args.dry_run:
             parser.error("--vehicle-cuboid requires --dry-run; no cloud publishing")
@@ -861,6 +865,9 @@ def main():
     except ImportError as ex:
         raise SystemExit("必要なライブラリがありません。python -m pip install -r requirements.txt") from ex
 
+    from tracker_selection import select_tracker
+    tracker_file = select_tracker(args.tracker, str(config.get("tracker_file", DEFAULT_TRACKER)))
+    print(f"【追跡方式】{tracker_file}")
     camera = None
     if video_mode:
         from video_replay import VideoReplay
@@ -1111,7 +1118,7 @@ def main():
             vehicles, blockers = infer_frame(
                 vehicle_model, obstacle_model, frame,
                 float(config.get("tracking_confidence", 0.15)),
-                tracker_file=str(config.get("tracker_file", DEFAULT_TRACKER)),
+                tracker_file=tracker_file,
                 image_size=int(config.get("image_size", 960)),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
@@ -1126,7 +1133,7 @@ def main():
                     segmentation_results = infer_segments(
                         segmentation_model, segmentation_frame,
                         segmentation_settings, tracking=True,
-                        tracker_file=str(config.get("tracker_file", DEFAULT_TRACKER)),
+                        tracker_file=tracker_file,
                         confidence=min(.10, float(config.get("tracking_confidence", .15))),
                     )
                     vehicles = tracked_segment_detections(

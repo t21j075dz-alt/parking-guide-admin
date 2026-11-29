@@ -186,6 +186,9 @@ def run(args):
         args.config, args.segmentation_model, args.segmentation_quality,
         args.segmentation_imgsz) if args.segmentation_tracking
         else read_model_settings(args.config, args.model))
+    from tracker_selection import select_tracker
+    settings["tracker"] = select_tracker(getattr(args, "tracker", "config"), settings["tracker"])
+    print(f"【追跡方式】{settings['tracker']}")
     capture = cv2.VideoCapture(str(source))
     if not capture.isOpened():
         capture.release()
@@ -371,6 +374,8 @@ def main(argv=None):
     parser.add_argument("--video", required=True, help="元動画ファイル（Gドライブ等）")
     parser.add_argument("--config", default="config.json", help="モデル設定を読み取るJSON")
     parser.add_argument("--model", default="", help="従来の検出モデル.pt（通常モードのみ）")
+    parser.add_argument("--tracker", choices=("config", "botsort", "bytetrack", "tracktrack"),
+                        default="config", help="追跡方式（config=既存設定）")
     parser.add_argument("--segmentation-tracking", action="store_true",
                         help="駐車枠なしで車両輪郭と追跡IDを同一-segモデルから表示")
     parser.add_argument("--segmentation-model", default="",

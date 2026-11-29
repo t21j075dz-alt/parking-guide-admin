@@ -5,6 +5,8 @@ param(
   [string]$SegmentationModel = "",
   [ValidateSet("High","Maximum","Standard")]
   [string]$Quality = "High",
+  [ValidateSet("Config","BoTSORT","ByteTrack","TrackTrack")]
+  [string]$Tracker = "Config",
   [switch]$Loop,
   [switch]$SaveVideo,
   [switch]$AllFrames
@@ -121,7 +123,8 @@ $flags=@(
   "--config",(Join-Path $PSScriptRoot "config.json"),
   "--segmentation-tracking",
   "--segmentation-model",$SegmentationModel,
-  "--segmentation-quality",$Quality.ToLowerInvariant()
+  "--segmentation-quality",$Quality.ToLowerInvariant(),
+  "--tracker",$Tracker.ToLowerInvariant()
 )
 if ($Loop) { $flags += "--loop" }
 if ($SaveVideo) { $flags += "--save-video" }
