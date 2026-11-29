@@ -795,6 +795,8 @@ def main():
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
     parser.add_argument("--preview", action="store_true", help="検知範囲と状態を表示する")
     parser.add_argument("--dry-run", action="store_true", help="クラウドに書き込まず試す")
+    parser.add_argument("--vehicle-cuboid", action="store_true",
+                        help="3D車両ボックスの比較実験（dry-run専用、満空判定は変更しない）")
     parser.add_argument("--segmentation-preview", action="store_true",
                         help="車両輪郭の研究用プレビューを追加（駐車判定は変更しない）")
     parser.add_argument("--segmentation-tracking", action="store_true",
@@ -823,6 +825,10 @@ def main():
     parser.add_argument("--verified-empty", default="",
                         help="録画の冒頭で目視確認した空き区画ID（カンマ区切り、省略可能）")
     args = parser.parse_args()
+    if args.vehicle_cuboid:
+        if not args.dry_run:
+            parser.error("--vehicle-cuboid requires --dry-run; no cloud publishing")
+        args.segmentation_tracking = True
     if args.legacy_zone_geometry and not args.segmentation_tracking:
         raise ValueError("--legacy-zone-geometry は --segmentation-tracking と併用してください")
     if args.segmentation_tracking:
@@ -963,6 +969,12 @@ def main():
         snapshots = None if video_mode else SnapshotPublisher(writer, config)
     stable_ids = StableIdMatcher(max_missing=float(config.get("reid_window_seconds", 12)))
     box_smoother = DisplayBoxSmoother() if args.segmentation_tracking else None
+    cuboid_tracker = None
+    cuboid_recorder = None
+    if args.vehicle_cuboid:
+        from vehicle_cuboid import VehicleCuboids, CuboidRecorder, draw_cuboids
+        cuboid_tracker = VehicleCuboids(config)
+        print("【3Dボックス】比較検証専用 / " + ("calibrated estimate" if cuboid_tracker.p is not None else "illustrative only (no camera projection)"))
     stable_people = PersonIdStabilizer(visible_seconds=1.0)
     traffic_safety = CrowdSafetyMonitor(
         spaces=config.get("space_zones", {}),
@@ -997,6 +1009,8 @@ def main():
     try:
         folder = recording.start()
         diagnostic_recorder = ParkingDiagnosticRecorder(folder)
+        if cuboid_tracker is not None:
+            cuboid_recorder = CuboidRecorder(folder)
         person_diagnostic_recorder = PersonDiagnosticRecorder(folder)
         if segmentation_model is not None:
             segmentation_diagnostic_recorder = SegmentationDiagnosticRecorder(
@@ -1063,6 +1077,8 @@ def main():
                     initially_confirmed_empty_uids=(verified_video_empty if nikko_replay else None))
                 if box_smoother is not None:
                     box_smoother = DisplayBoxSmoother()
+                if cuboid_tracker is not None:
+                    cuboid_tracker = VehicleCuboids(config)
                 tracks = VehicleTracker(config["facility_id"], config["camera_id"],
                                         float(config.get("park_seconds", 5)),
                                         lost_seconds=float(config.get("reid_window_seconds", 12)))
@@ -1184,6 +1200,10 @@ def main():
                         vehicle["display_bbox"] = box
             if box_smoother is not None:
                 box_smoother.update(vehicles, track_now, frame.shape)
+            cuboid_items = (cuboid_tracker.update(vehicles, track_now, frame.shape, zones)
+                            if cuboid_tracker is not None else [])
+            if cuboid_recorder is not None:
+                cuboid_recorder.write(cuboid_items, track_now, handled_cycle_number)
             events = tracks.update(verified_vehicles, zones,
                                    config.get("exit_zone", []), track_now)
             for event in events:
@@ -1229,6 +1249,8 @@ def main():
                 segmentation_diagnostic_recorder.write(vehicles, track_now)
             annotated_frame = (draw_vehicle_contours(frame, vehicles)
                                if segmentation_model is not None else frame)
+            if cuboid_tracker is not None:
+                annotated_frame = draw_cuboids(annotated_frame, cuboid_items)
             annotated = overlay(
                 annotated_frame, zones, statuses, vehicles, blockers,
                 phases, segmentation_preview=segmentation_model is not None,
@@ -1312,6 +1334,8 @@ def main():
             person_diagnostic_recorder.close()
         if segmentation_diagnostic_recorder is not None:
             segmentation_diagnostic_recorder.close()
+        if cuboid_recorder is not None:
+            cuboid_recorder.close()
         recording.close()  # 停止・通信断時にも動画とCSVを確定する。
         if writer and video_mode:
             try:
