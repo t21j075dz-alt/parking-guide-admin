@@ -48,7 +48,8 @@ def group(name):
     return "OBJECT"
 
 def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=None,
-           title="YOLO ANALYSIS",subtitle="",cuboids=(),mode="compact",cv2=None):
+           title="YOLO ANALYSIS",subtitle="",cuboids=(),mode="compact",cv2=None,
+           parking_timers=None,display_clock=0.):
     if cv2 is None:
         import cv2
     if mode not in ("compact","detail","clean"):
@@ -60,6 +61,7 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
     scale=.43 if w<900 else .52
     phases=phases or {}
     demo_phases=demo_phases or {}
+    parking_timers=parking_timers or {}
     used=[]
     labels=[]
     rows=[]
@@ -130,21 +132,25 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
             note=geometry or ("CHECK" if uncertain else "-")
             if uncertain and geometry:
                 note+="?"
+            timer=parking_timers.get(ident) if is_vehicle and cat=="CAR" and not uncertain else None
+            if timer:
+                phase="STOPPED" if demo_phases else "PARKED"
             if mode!="clean":
-                label=short+(" "+geometry if geometry else "")+(" ?" if uncertain else "")
+                label=short+(" "+timer if timer else "")+(" "+geometry if geometry else "")+(" ?" if uncertain else "")
                 if mode=="detail":
                     label+=" "+confidence
                 labels.append((0 if cat in ("PERSON","BIKE") else 1,label,box,color))
-            rows.append((short,cat,confidence,str(zone).removeprefix("space_"),phase,note,color))
+            rows.append((short,cat,confidence,str(zone).removeprefix("space_"),phase,timer or "-",note,color))
     for ident,c in cuboid_by_id.items():
         if ident in seen:
             continue
         pts=c["points"]
         box=clip_box([min(p[0] for p in pts)*w,min(p[1] for p in pts)*h,
                       max(p[0] for p in pts)*w,max(p[1] for p in pts)*h],w,h)
+        timer=parking_timers.get(ident)
         if box and mode!="clean":
-            labels.append((1,f"V{ident} HELD",box,HELD))
-        rows.append((f"V{ident}","CAR","-","-","-","HELD",HELD))
+            labels.append((1,f"V{ident}"+(" "+timer if timer else "")+" HELD",box,HELD))
+        rows.append((f"V{ident}","CAR","-","-","HELD",timer or "-","HELD",HELD))
     for priority,label,anchor,color in sorted(labels,key=lambda t:(t[0],t[2][1],t[2][0],t[1])):
         (tw,th),baseline=cv2.getTextSize(label,font,scale,1)
         rect=place_label(anchor,(tw+12,th+baseline+8),(w,h),used)
@@ -170,11 +176,14 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
         counts=Counter(group(d.get("name","")) for d in vehicles+obstacles)
         text(" | ".join(f"{k} {counts[k]}" for k in ("CAR","BIKE","PERSON","OBJECT")),8,h+56)
     text(f"DETECTED {len(vehicles)+len(obstacles)} | 3D {len(cuboids)} | LABELS HIDDEN {omitted}",8,h+78,MUTED)
-    cols=(.015,.16,.32,.44,.61,.80, .99)
-    for j,row in enumerate([("ID","TYPE","CONF","ZONE","STATE","NOTE")]+[r[:6] for r in rows[:3]]):
+    # Timed vehicles first; rotate pages of the fixed-height footer by source time.
+    rows.sort(key=lambda row:(row[5]=="-",row[0]))
+    pages=max(1,(len(rows)+2)//3)
+    page=int(max(0.,display_clock)//4)%pages
+    cols=(.015,.13,.24,.35,.46,.60,.81,.99)
+    for j,row in enumerate([("ID","TYPE","CONF","ZONE","STATE","PARK TIME","NOTE")]+[r[:7] for r in rows[page*3:page*3+3]]):
         for i,value in enumerate(row):
             x=int(w*cols[i]); right=int(w*cols[i+1])
             text(value,x,h+96+j*17,MUTED if j==0 else WHITE,right-x-4)
-    more=max(0,len(rows)-3)
-    text((f"+{more} more | " if more else "")+"V=car B=bike P=person | 3D ILL=illustration",8,h+168,MUTED)
+    text((f"PAGE {page+1}/{pages} | " if pages>1 else "")+"~ = observed time only | HELD = predicted",8,h+168,MUTED)
     return view

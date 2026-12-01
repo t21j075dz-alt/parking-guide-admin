@@ -164,6 +164,7 @@ class Vehicle:
     arrived_from_outside: bool = False
     entered_at: str = field(default_factory=utc_now)
     parked_at: str | None = None
+    parked_clock: float | None = None  # source clock, display only
     left_space_at: str | None = None
     exited_at: str | None = None
     last_seen_at: str = field(default_factory=utc_now)
@@ -246,6 +247,7 @@ class Vehicle:
                     self.park_anchor = point
                     # Camera started while already parked => start unknown.
                     self.parked_at = (self.candidate_started_at or utc_now()) if self.arrived_from_outside else None
+                    self.parked_clock = self.candidate_since if self.parked_at is not None else now
             else:
                 # A few lost zone samples are covered by smoothed_uid;
                 # real motion resets parking confirmation.
@@ -291,6 +293,7 @@ class Vehicle:
                     self.space_uid = self.smoothed_uid
                     self.park_anchor = point
                     self.parked_at = self.candidate_started_at or utc_now()
+                    self.parked_clock = self.candidate_since
                     self.candidate_uid = None
                     self.candidate_started_at = None
                     self.left_space_at = None
@@ -661,7 +664,8 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
 
 def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
             segmentation_preview=False, segmentation_tracking=False, *,
-            cuboids=(), demo_phases=None, video_seconds=None, mode="compact", tracker=""):
+            cuboids=(), demo_phases=None, video_seconds=None, mode="compact", tracker="",
+            parking_timers=None, display_clock=0.):
     """Shared camera display, independent from inference and state."""
     from camera_display import render
     stamp=datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
@@ -671,7 +675,8 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     if tracker:
         subtitle+=" | "+Path(str(tracker)).stem.upper()
     return render(frame,zones,statuses,vehicle_detections,obstacles,phases=phases,
-                  demo_phases=demo_phases,title=title,subtitle=subtitle,cuboids=cuboids,mode=mode)
+                  demo_phases=demo_phases,title=title,subtitle=subtitle,cuboids=cuboids,mode=mode,
+                  parking_timers=parking_timers,display_clock=display_clock)
 
 
 def main():
@@ -1130,6 +1135,9 @@ def main():
                     recording.log_status(statuses)
             # ネットワーク更新が遅くても、推論直後の判定映像を先に保存する。
             phases = {int(tid): record.phase for tid, record in tracks.vehicles.items()}
+            from parking_display_timer import live_timers, recorded_timers
+            parking_timers = (recorded_timers(demo_machine.stalls, track_now) if video_mode
+                              else live_timers(tracks.vehicles, track_now))
             for detection in vehicles:
                 ident = detection.get("track_id")
                 detection["phase"] = phases.get(int(ident), "untracked") if ident is not None else "untracked"
@@ -1151,6 +1159,7 @@ def main():
                 demo_phases=demo_phases,
                 video_seconds=(recording.frame_index / recording.fps if video_mode else None),
                 mode=args.display_mode, tracker=tracker_file,
+                parking_timers=parking_timers, display_clock=track_now,
             )
             visual_recorder.write(annotated, now=time.monotonic())
             should_send = changed or now - last_push >= 5 or (bool(pending_sessions) and now - last_push >= 1)

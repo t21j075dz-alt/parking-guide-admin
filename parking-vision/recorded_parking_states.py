@@ -162,6 +162,7 @@ class StallProgress:
     outside_started: float | None = None
     movement_observed: bool = False
     last_change: float = 0.0
+    parking_display_since: float | None = None
     # Only for the optional recorded-video fusion mode:
     # keep a tentative UNKNOWN for one second AFTER uncertainty fades,
     # rather than showing AVAILABLE in a narrow gap between detections.
@@ -170,6 +171,10 @@ class StallProgress:
     def set_phase(self, phase, now):
         if self.phase == phase:
             return
+        if phase == "stopped" and self.phase != "exiting":
+            self.parking_display_since = now
+        elif phase in ("available", "unknown"):
+            self.parking_display_since = None
         self.phase = phase
         self.last_change = now
 
