@@ -57,3 +57,13 @@ ReIDは公式デフォルト（無効）のままで、追加モデルの導入�
 公式実装のセグメンテーション追跡ではdetect/OBB専用のraw-prediction hookと
 同じ挙動を保証しない。性能は正解ラベル付き映像で比較する。
 参照: https://docs.ultralytics.com/modes/track/
+
+## カメラ表示UI
+monitor.py と preview_nikko_no_zones.py で共通描画を使用する。
+既定 compact、--display-mode detail で信頼度を映像内にも表示、
+--display-mode clean で車両ラベル・枠・輪郭を省略（区画線・下部情報は残る）。
+V=車両、B=二輪、P=人物。ラベルの衝突回避、収まらない場合は省略件数表示。
+3D使用時は重複する通常矩形とマスクを描かない。HELD=補完、3D ILL=疑似表示、
+3D EST=校正済み推定。下部176pxは固定で、満空集計、検出数、追跡方式、
+先頭3件の明細と残件数を表示する。録画はNOT LIVEと動画時刻を常時表示。
+OpenCV標準フォントのため英語ラベルを使用。検出・追跡・満空判定・Supabase送信は変更しない。

@@ -256,7 +256,7 @@ class VehicleCuboids:
                     kind="held-"+previous["kind"], zone=None, overlap=0., age=age)
 
 
-def draw_cuboids(frame, items):
+def draw_cuboids(frame, items, *, labels=True):
     canvas = frame.copy()
     h,w = canvas.shape[:2]
     for item in items:
@@ -271,6 +271,8 @@ def draw_cuboids(frame, items):
                     cv2.line(canvas,tuple(a.astype(int)),tuple(b.astype(int)),color,2,cv2.LINE_AA)
             else:
                 cv2.line(canvas,tuple(pts[i]),tuple(pts[j]),color,2,cv2.LINE_AA)
+        if not labels:
+            continue
         x,y = pts[4]
         cv2.putText(canvas, f"3D ID{item['track_id']} {item['kind']}",
                     (max(0,int(x)),max(15,int(y)-6)),cv2.FONT_HERSHEY_SIMPLEX,

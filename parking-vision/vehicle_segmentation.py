@@ -305,7 +305,7 @@ def tracked_segment_detections(result, frame_shape, allowed_names, class_aliases
     return output
 
 
-def draw_vehicle_contours(frame, detections):
+def draw_vehicle_contours(frame, detections, *, compact=False):
     """Overlay optional mask polygons on a COPY of the camera frame."""
     import cv2
     import numpy as np
@@ -317,11 +317,12 @@ def draw_vehicle_contours(frame, detections):
         if len(contour) < 3:
             continue
         polygon = np.array(contour, dtype=np.int32).reshape((-1, 1, 2))
-        layer = canvas.copy()
-        cv2.fillPoly(layer, [polygon], (40, 175, 255))
-        cv2.addWeighted(layer, .24, canvas, .76, 0, canvas)
-        cv2.polylines(canvas, [polygon], True, (0, 230, 255), 2, cv2.LINE_AA)
-        for x, y in detection.get("segmentation_bottom_points", []):
+        if not compact:
+            layer = canvas.copy()
+            cv2.fillPoly(layer, [polygon], (40, 175, 255))
+            cv2.addWeighted(layer, .24, canvas, .76, 0, canvas)
+        cv2.polylines(canvas, [polygon], True, (0, 230, 255), 1 if compact else 2, cv2.LINE_AA)
+        for x, y in ([] if compact else detection.get("segmentation_bottom_points", [])):
             cv2.circle(canvas, (min(width - 1, int(x * width)),
                                 min(height - 1, int(y * height))),
                        2, (245, 80, 250), -1, cv2.LINE_AA)

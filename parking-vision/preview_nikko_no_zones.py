@@ -124,49 +124,12 @@ def count_frame(vehicles, blockers):
     return {key: counts[key] for key in ("vehicles", "bikes", "people", "obstacles")}
 
 
-def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2):
-    """元フレームとは別の描画用コピーに、区画線なしで検知矩形だけ描く。"""
-    height, width = frame.shape[:2]
-    canvas = cv2.copyMakeBorder(frame.copy(), 0, 82, 0, 0, cv2.BORDER_CONSTANT,
-                                value=(22, 27, 32))
-    colors = {
-        "vehicles": (55, 218, 90), "bikes": (240, 175, 65),
-        "people": (65, 210, 240), "obstacles": (95, 105, 240),
-    }
-    for item in vehicles + blockers:
-        box = item.get("display_bbox") or item.get("bbox")
-        if not box or len(box) != 4:
-            continue
-        x1, y1, x2, y2 = (int(v) for v in box)
-        x1, y1 = max(0, min(width - 1, x1)), max(0, min(height - 1, y1))
-        x2, y2 = max(0, min(width - 1, x2)), max(0, min(height - 1, y2))
-        if x2 <= x1 or y2 <= y1:
-            continue
-        group = detection_category(item.get("name", ""))
-        color = colors[group]
-        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
-        confidence = item.get("confidence", 0)
-        track = item.get("track_id")
-        label = f"{item.get('name', 'object')} {float(confidence):.2f}"
-        if track is not None:
-            label += f" ID:{track}"
-        (text_w, text_h), baseline = cv2.getTextSize(
-            label, cv2.FONT_HERSHEY_SIMPLEX, .48, 1)
-        top = max(0, y1 - text_h - 8)
-        right = min(width - 1, x1 + text_w + 8)
-        cv2.rectangle(canvas, (x1, top), (right, top + text_h + 8), color, -1)
-        cv2.putText(canvas, label, (x1 + 4, top + text_h + 3),
-                    cv2.FONT_HERSHEY_SIMPLEX, .48, (10, 19, 28), 1, cv2.LINE_AA)
-
-    counts = count_frame(vehicles, blockers)
-    summary = ("VEHICLES {vehicles} | BIKES {bikes} | PEOPLE {people} | OTHER {obstacles}"
-               .format(**counts))
-    cv2.putText(canvas, summary, (12, height + 28),
-                cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(canvas, f"RECORDING / NOT LIVE | NO PARKING ZONES | "
-                f"TIME {frame_seconds:.1f}s | LOOP {cycle}", (12, height + 57),
-                cv2.FONT_HERSHEY_SIMPLEX, .52, (205, 210, 220), 1, cv2.LINE_AA)
-    return canvas
+def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
+                 mode="compact", tracker=""):
+    from camera_display import render
+    return render(frame,{}, {},vehicles,blockers,title="RECORDED VIDEO / NOT LIVE",
+                  subtitle=f"TIME {frame_seconds:.1f}s | LOOP {cycle} | NO ZONES | {Path(tracker).stem.upper()}",
+                  mode=mode,cv2=cv2)
 
 
 def run(args):
@@ -299,9 +262,11 @@ def run(args):
                 counts = count_frame(vehicles, blockers)
                 for key, count in counts.items():
                     per_frame_peaks[key] = max(per_frame_peaks[key], count)
-                view_frame = (draw_vehicle_contours(frame, vehicles)
-                              if args.segmentation_tracking else frame)
-                last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2)
+                display_mode = getattr(args, "display_mode", "compact")
+                view_frame = (draw_vehicle_contours(frame, vehicles, compact=True)
+                              if args.segmentation_tracking and display_mode != "clean" else frame)
+                last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2,
+                                    mode=display_mode, tracker=settings["tracker"])
                 processed += 1
                 if output is not None:
                     if writer is None:
@@ -389,6 +354,7 @@ def main(argv=None):
     parser.add_argument("--save-video", action="store_true", help="検出矩形を重ねたMP4を保存")
     parser.add_argument("--all-frames", action="store_true", help="間引かずに全フレーム解析")
     parser.add_argument("--loop", action="store_true", help="停止まで同じ元動画を繰り返す")
+    parser.add_argument("--display-mode", choices=("compact","detail","clean"), default="compact")
     parser.add_argument("--no-window", action="store_true", help="GUI不要の場合")
     parser.add_argument("--max-frames", type=int, default=0, help="先頭から試す解析フレーム数")
     args = parser.parse_args(argv)
