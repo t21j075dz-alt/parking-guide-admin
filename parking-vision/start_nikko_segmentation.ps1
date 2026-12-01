@@ -7,6 +7,8 @@ param(
   [string]$Quality = "High",
   [ValidateSet("Config","BoTSORT","ByteTrack","TrackTrack")]
   [string]$Tracker = "Config",
+  [ValidateSet("Compact","Detail","Clean")]
+  [string]$DisplayMode = "Compact",
   [switch]$Loop,
   [switch]$SaveVideo,
   [switch]$AllFrames
@@ -124,7 +126,8 @@ $flags=@(
   "--segmentation-tracking",
   "--segmentation-model",$SegmentationModel,
   "--segmentation-quality",$Quality.ToLowerInvariant(),
-  "--tracker",$Tracker.ToLowerInvariant()
+  "--tracker",$Tracker.ToLowerInvariant(),
+  "--display-mode",$DisplayMode.ToLowerInvariant()
 )
 if ($Loop) { $flags += "--loop" }
 if ($SaveVideo) { $flags += "--save-video" }

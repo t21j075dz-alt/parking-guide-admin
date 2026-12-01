@@ -25,7 +25,14 @@ if not "%MODE%"=="1" if not "%MODE%"=="2" if not "%MODE%"=="3" if not "%MODE%"==
 )
 set "VIDEO=%~1"
 set "SEGMODEL=%~2"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0start_nikko_segmentation.ps1" -Video "%VIDEO%" -SegmentationModel "%SEGMODEL%" %MODEARG%
+echo.
+echo Display: 1. Compact [default]  2. Detail  3. Clean
+set "DISPLAYMODE=Compact"
+set "DISPLAYCHOICE="
+set /p DISPLAYCHOICE=Select display [1/2/3]: 
+if "%DISPLAYCHOICE%"=="2" set "DISPLAYMODE=Detail"
+if "%DISPLAYCHOICE%"=="3" set "DISPLAYMODE=Clean"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0start_nikko_segmentation.ps1" -DisplayMode "%DISPLAYMODE%" -Video "%VIDEO%" -SegmentationModel "%SEGMODEL%" %MODEARG%
 if errorlevel 1 (
   echo.
   echo ERROR: Check the Python / video / model error above.

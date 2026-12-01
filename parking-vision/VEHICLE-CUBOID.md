@@ -67,3 +67,5 @@ V=車両、B=二輪、P=人物。ラベルの衝突回避、収まらない場�
 3D EST=校正済み推定。下部176pxは固定で、満空集計、検出数、追跡方式、
 先頭3件の明細と残件数を表示する。録画はNOT LIVEと動画時刻を常時表示。
 OpenCV標準フォントのため英語ラベルを使用。検出・追跡・満空判定・Supabase送信は変更しない。
+
+日光の2種類のcmd起動メニューでも Compact / Detail / Clean を選択できる。PowerShell では -DisplayMode Detail 等を指定する。
