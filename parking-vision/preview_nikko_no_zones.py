@@ -151,6 +151,9 @@ def run(args):
         raise RuntimeError("YOLO/OpenCVが必要です。研究用venvのrequirements.txtを確認してください") from exc
 
     high_recall=getattr(args,"high_recall",False)
+    precision=getattr(args,"precision",False)
+    if precision and not high_recall:
+        raise ValueError("--precision requires --high-recall")
     if high_recall and not args.segmentation_tracking:
         raise ValueError("high-recall requires segmentation tracking")
     source = validate_source(args.video)
@@ -183,10 +186,11 @@ def run(args):
         if args.segmentation_tracking and vehicle.task != "segment":
             raise ValueError("選択した重みは輪郭モデルではありません。task=segmentの.ptを選んでください")
         extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
-        stable_ids = StableIdMatcher(max_missing=12.0, min_new_confidence=.40 if high_recall else .50) if args.segmentation_tracking else None
+        stable_ids = StableIdMatcher(max_missing=12.0, min_new_confidence=.40 if high_recall else .50, recall_seeds=precision) if args.segmentation_tracking else None
         roi=None
         supplemental=None
         continuity=None
+        tile_model=None
         if high_recall:
             from recall_tracking import choose_roi, roi_crop, secondary_records, merge_records, ContinuityDisplay, RecallLog, in_roi
             if not getattr(args,"full_frame",False):
@@ -200,7 +204,11 @@ def run(args):
             supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
             if supplemental.task not in ("detect","segment"):
                 raise ValueError("Supplemental model must be detect or segment")
-            continuity=ContinuityDisplay()
+            continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
+            if precision:
+                from precision_tracking import detect_tiles, append_tiles
+                tile_model=YOLO(args.supplement_model)
+                print("【精度優先】タイル分割検出 / 初期検出補助 / 停車位置保持（最大12秒）")
             folder=Path(args.output).expanduser().resolve()
             folder.mkdir(parents=True,exist_ok=True)
             recall_log=RecallLog(folder/("nikko_recall_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
@@ -260,16 +268,17 @@ def run(args):
                     vehicle = YOLO(settings["model"])
                     extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
                     if args.segmentation_tracking:
-                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50)
+                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50,recall_seeds=precision)
                     if high_recall:
                         supplemental=YOLO(args.supplement_model)
-                        continuity=ContinuityDisplay()
+                        continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
                     frame_count = 0
                     start_clock = time.monotonic()
                     continue
                 frame_count += 1
                 observed_at = (frame_count - 1) / fps
                 held=[]
+                extra_people=[]
                 if args.segmentation_tracking:
                     adjusted, _, _ = inference_frame(
                         frame, mode=settings["night_vision_mode"])
@@ -283,7 +292,18 @@ def run(args):
                         cropped,offset=roi_crop(adjusted,roi)
                         supplement=supplemental.track(cropped,persist=True,tracker=settings["tracker"],
                             imgsz=args.supplement_imgsz,conf=.15,iou=.65,max_det=300,verbose=False)[0]
-                        vehicles=merge_records(vehicles,secondary_records(supplement,frame.shape,offset))
+                        secondary=secondary_records(supplement,frame.shape,offset,include_people=precision)
+                        extra_people=[d for d in secondary if d["name"]=="person"]
+                        vehicles=merge_records(vehicles,[d for d in secondary if d["name"]!="person"])
+                        if precision:
+                            for observation in vehicles:
+                                if observation.get("track_id") is None and observation.get("detection_source")=="supplement":
+                                    observation["recall_seed"]=True
+                            interval=max(1,round(fps*.5))
+                            if (frame_count-1)%interval==0:
+                                tiles=detect_tiles(tile_model,adjusted,roi,imgsz=args.tile_imgsz)
+                                vehicles=append_tiles(vehicles,[d for d in tiles if d["name"]!="person"])
+                                extra_people=append_tiles(extra_people,[d for d in tiles if d["name"]=="person"])
                     # StableIdMatcher returns NEW detection records with their
                     # verified IDs; it does not mutate the originals.
                     vehicles = stabilize_vehicle_ids(
@@ -291,6 +311,10 @@ def run(args):
                     blockers = detector_boxes(
                         result, frame.shape[1], frame.shape[0], BLOCKING_NAMES)
                     if high_recall:
+                        if precision:
+                            # Person tracking remains separate from vehicle IDs.
+                            extra_people=[dict(d,track_id=None) for d in extra_people if in_roi(d["point"],roi)]
+                            blockers=append_tiles(blockers,extra_people)
                         held=continuity.update(vehicles,observed_at,roi)
                         vehicles=[d for d in vehicles if in_roi(d["point"],roi)]
                         recall_log.write(cycle,frame_count,observed_at,vehicles,held)
@@ -349,10 +373,10 @@ def run(args):
                     vehicle = YOLO(settings["model"])
                     extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
                     if args.segmentation_tracking:
-                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50)
+                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50,recall_seeds=precision)
                     if high_recall:
                         supplemental=YOLO(args.supplement_model)
-                        continuity=ContinuityDisplay()
+                        continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
                     frame_count = 0
                     cycle += 1
                     start_clock = time.monotonic()
@@ -403,6 +427,8 @@ def main(argv=None):
     parser.add_argument("--save-video", action="store_true", help="検出矩形を重ねたMP4を保存")
     parser.add_argument("--all-frames", action="store_true", help="間引かずに全フレーム解析")
     parser.add_argument("--loop", action="store_true", help="停止まで同じ元動画を繰り返す")
+    parser.add_argument("--precision",action="store_true",help="sliced detection and confirmed stationary hold")
+    parser.add_argument("--tile-imgsz",type=int,default=960)
     parser.add_argument("--high-recall",action="store_true",help="secondary detector and ROI continuity experiment")
     parser.add_argument("--full-frame",action="store_true",help="use entire frame instead of interactive ROI")
     parser.add_argument("--supplement-model",default="yolo11m.pt")
@@ -411,6 +437,10 @@ def main(argv=None):
     parser.add_argument("--no-window", action="store_true", help="GUI不要の場合")
     parser.add_argument("--max-frames", type=int, default=0, help="先頭から試す解析フレーム数")
     args = parser.parse_args(argv)
+    if args.precision and not args.high_recall:
+        parser.error("--precision requires --high-recall")
+    if not 640<=args.tile_imgsz<=1920:
+        parser.error("--tile-imgsz must be 640..1920")
     if args.high_recall:
         args.all_frames=True
         if not 640<=args.supplement_imgsz<=1920:

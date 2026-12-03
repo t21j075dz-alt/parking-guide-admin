@@ -131,14 +131,14 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
             confidence=f"{float(conf):.0%}" if conf is not None else "-"
             zone=d.get("demo_zone") or d.get("zone_candidate") or d.get("zone_smoothed") or "-"
             phase=str(phases.get(ident,"-")).upper()
-            note=geometry or ("HELD" if d.get("tracking_held") else "CHECK" if uncertain else "-")
+            note=geometry or ("LOCK?" if d.get("parking_position_held") else "HELD" if d.get("tracking_held") else "CHECK" if uncertain else "-")
             if uncertain and geometry:
                 note+="?"
             timer=parking_timers.get(ident) if is_vehicle and cat=="CAR" and not uncertain else None
             if timer:
                 phase="STOPPED" if demo_phases else "PARKED"
             if mode!="clean":
-                label=short+(" "+timer if timer else "")+(" "+geometry if geometry else "")+(" HELD" if d.get("tracking_held") else "")+(" ?" if uncertain else "")
+                label=short+(" "+timer if timer else "")+(" "+geometry if geometry else "")+(" LOCK?" if d.get("parking_position_held") else " HELD" if d.get("tracking_held") else "")+(" ?" if uncertain else "")
                 if mode=="detail":
                     label+=" "+confidence
                 labels.append((0 if cat in ("PERSON","BIKE") else 1,label,box,color))
@@ -187,5 +187,5 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
         for i,value in enumerate(row):
             x=int(w*cols[i]); right=int(w*cols[i+1])
             text(value,x,h+96+j*17,MUTED if j==0 else WHITE,right-x-4)
-    text((f"PAGE {page+1}/{pages} | " if pages>1 else "")+"~ = observed time only | HELD = predicted",8,h+168,MUTED)
+    text((f"PAGE {page+1}/{pages} | " if pages>1 else "")+"~ = observed time | HELD/LOCK? = unobserved",8,h+168,MUTED)
     return view

@@ -77,3 +77,6 @@ Supabase の parking_vehicle_sessions に parked_at / left_space_at / last_seen_
 
 ## 日光・高検出率実験（2026-12-03）
 元動画を使用（nikko_yolo_segments等の処理済み動画は禁止）。専用cmd「道の駅日光_高検出率TrackTrack.cmd」または start_nikko_segmentation.ps1 -Tracker TrackTrack -Quality Maximum -HighRecall -AllFrames -SaveVideo。追加学習済みsegは1280px、補助の汎用YOLO11m検出モデルは1600pxのROI外接矩形で別のTrackTrackを実行し、重複候補をIoUで1対1統合する。初回は補助重みのダウンロードが必要な場合がある。補助モデルIDは負の名前空間を使用、最終表示はStableIdMatcher。補助モデルの変更は -SupplementModel、解像度は -SupplementImgsz。ROIは画面をクリックして外周を指定（Enter決定、R取消、Q中止）、全画面は -FullFrame。底辺中心で範囲判定。追跡一時欠落は最大1.2秒、直前低速なら最大4秒だけHELDとして最後の位置を表示し、検出数から除外する。ID交換・誤検出・全車追跡の保証なし。追加CSVにはフレームごとのID、検出ソース、観測/補完状態を記録。既存方式はオプションなしで維持。満空判定・Supabase送信なし。GPU負荷増加に注意。
+
+## 精度優先モード（追加実験）
+既存の高検出率に -Precision を追加。追加の独立YOLO検出器でROIを2×2、25%重複のタイルに分割し、初回と0.5秒間隔で960px推論する（SAHIの考え方を参考にした独自実装でありSAHIライブラリではない）。内部境界の切断候補を除外し、既存検出を優先して重複を抑える。高信頼の未割当候補は実験用安定IDを発行する。速度推定を高FPS対応にし、2秒間の位置安定後は最後の位置を最大12秒保持する（LOCK?、未観測、満空確定ではない）。通常のHELDは1.2秒。補助モデルから人物検出も表示するが人物ID維持は対象外。全フレーム処理、MP4とCSV保存、クラウド無送信。閾値は暫定、追加モデルのGPUメモリ・処理時間と誤検出を比較すること。3D/駐車時間の区画ありモードには未統合。実際のモデルの再学習は行わない。

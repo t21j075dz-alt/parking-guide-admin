@@ -81,9 +81,10 @@ class Remembered:
 class StableIdMatcher:
     """全検出に対し1対1で割り当てる。重複・入れ替わりを抑制。"""
 
-    def __init__(self, max_missing=12.0, min_new_confidence=.50):
+    def __init__(self, max_missing=12.0, min_new_confidence=.50, recall_seeds=False):
         self.max_missing = float(max_missing)
         self.min_new_confidence = float(min_new_confidence)
+        self.recall_seeds = bool(recall_seeds)
         self.next_id = 1
         self.last = {}
         self.raw_to_stable = {}
@@ -362,7 +363,9 @@ class StableIdMatcher:
         for index, record, vec in observations:
             raw = record.get("track_id")
             stable = assigned.get(index)
-            if stable is None and raw is None:
+            seed = (self.recall_seeds and record.get("recall_seed") and
+                    float(record.get("confidence") or 0.) >= .55)
+            if stable is None and raw is None and not seed:
                 # A YOLO detection without a tracker ID may be displayed,
                 # but do not invent a new vehicle session for it.
                 output.append(record)
@@ -392,18 +395,19 @@ class StableIdMatcher:
             velocity = (0., 0.)
             if prev is not None:
                 dt = float(now)-prev.seen
-                if .15 <= dt <= 4.:
+                if (.001 if self.recall_seeds else .15) <= dt <= 4.:
                     current = tuple(record["point"])
                     velocity = ((current[0]-prev.point[0])/dt,
                                 (current[1]-prev.point[1])/dt)
                     # Smooth fast turn/jitter, especially large changes in
                     # the YOLO bounding box as the car rotates.
-                    velocity = (.65*velocity[0]+.35*prev.velocity[0],
-                                .65*velocity[1]+.35*prev.velocity[1])
+                    alpha = min(.65, dt/.5) if self.recall_seeds else .65
+                    velocity = (alpha*velocity[0]+(1-alpha)*prev.velocity[0],
+                                alpha*velocity[1]+(1-alpha)*prev.velocity[1])
                 else:
                     velocity = prev.velocity
             self.last[stable] = Remembered(
-                stable, raw if raw is not None else previous_raw,
+                stable, raw if raw is not None else (previous_raw if previous_raw is not None else -1000000000-stable),
                 vehicle_group(record["name"]),
                 tuple(record["point"]), float(now),
                 vec if vec is not None else (prev.appearance if prev else None),

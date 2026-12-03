@@ -64,7 +64,7 @@ def choose_roi(frame,cv2):
     finally:
         cv2.destroyWindow(title)
 
-def secondary_records(result,shape,offset=(0,0)):
+def secondary_records(result,shape,offset=(0,0),*,include_people=False):
     """Independent tracker IDs are namespaced negative before stable-ID fusion."""
     h,w=shape[:2]
     boxes=result.boxes
@@ -75,7 +75,7 @@ def secondary_records(result,shape,offset=(0,0)):
     for xy,cls,conf,raw in zip(boxes.xyxy.cpu().tolist(),boxes.cls.int().cpu().tolist(),
                                boxes.conf.cpu().tolist(),ids):
         name=str(result.names[cls]).lower()
-        if name not in VEHICLES:
+        if name not in VEHICLES and not (include_people and name=="person"):
             continue
         x1,y1,x2,y2=xy
         x1+=offset[0]; x2+=offset[0]; y1+=offset[1]; y2+=offset[1]
@@ -124,8 +124,11 @@ def roi_crop(frame,roi):
 
 class ContinuityDisplay:
     """Keep short missing observations visible as HELD, never fresh evidence."""
-    def __init__(self):
+    def __init__(self, parked_hold=4., lock_seconds=0.):
         self.last={}
+        self.anchors={}
+        self.parked_hold=float(parked_hold)
+        self.lock_seconds=float(lock_seconds)
     def update(self,observations,now,roi):
         seen=set()
         for d in observations:
@@ -135,24 +138,35 @@ class ContinuityDisplay:
             seen.add(tid)
             if not in_roi(d["point"],roi):
                 self.last.pop(tid,None)
+                self.anchors.pop(tid,None)
                 continue
             previous=self.last.get(tid)
             stationary=False
             if previous is not None and 0<now-previous[1]<=.75:
                 distance=math.dist(previous[0]["point"],d["point"])
                 stationary=distance/max(now-previous[1],.001)<.025
+            if self.lock_seconds>0:
+                anchor=self.anchors.get(tid)
+                if (anchor is None or previous is None or now-previous[1]>.75 or
+                        math.dist(anchor[0],d["point"])>.012 or
+                        iou(anchor[2],d["bbox"])<.55):
+                    anchor=(tuple(d["point"]),now,list(d["bbox"]))
+                    self.anchors[tid]=anchor
+                stationary=now-anchor[1]>=self.lock_seconds
             self.last[tid]=(dict(d),now,stationary)
         held=[]
         for tid,(d,stamp,stationary) in list(self.last.items()):
             gap=now-stamp
-            if gap<0 or gap>(4. if stationary else 1.2):
+            if gap<0 or gap>(self.parked_hold if stationary else 1.2):
                 del self.last[tid]
+                self.anchors.pop(tid,None)
             elif tid not in seen:
                 # A new observed vehicle at the same position may be an ID
                 # switch; do not paint a second phantom box over it.
                 if any(iou(d["bbox"],v["bbox"])>=.45 for v in observations):
                     continue
-                copy=dict(d,tracking_held=True,held_age=gap,confidence=None)
+                copy=dict(d,tracking_held=True,held_age=gap,confidence=None,
+                          parking_position_held=stationary and self.lock_seconds>0)
                 copy.pop("segmentation_contour",None)
                 copy.pop("segmentation_bottom_points",None)
                 held.append(copy)
