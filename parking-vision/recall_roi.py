@@ -33,12 +33,17 @@ def load_roi(path,source,shape):
     data=json.loads(path.read_text(encoding="utf-8-sig"))
     if data.get("source")!=identity(source,shape):
         raise ValueError("保存済み監視範囲は別の動画用です。-RedrawRoiで再設定してください。")
-    return {k:validated_polygon(data.get(k)) for k in ("parking","covered")}
+    result={k:validated_polygon(data.get(k)) for k in ("parking","covered")}
+    if data.get("approach") is not None:
+        result["approach"]=validated_polygon(data["approach"])
+    return result
 
-def save_roi(path,source,shape,parking,covered):
+def save_roi(path,source,shape,parking,covered,approach=None):
     path=Path(path)
     data={"source":identity(source,shape),
           "parking":validated_polygon(parking),"covered":validated_polygon(covered)}
+    if approach is not None:
+        data["approach"]=validated_polygon(approach)
     path.parent.mkdir(parents=True,exist_ok=True)
     temp=path.with_suffix(path.suffix+".tmp")
     temp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")

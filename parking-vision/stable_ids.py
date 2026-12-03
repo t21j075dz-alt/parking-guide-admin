@@ -295,7 +295,7 @@ class StableIdMatcher:
                 candidates.append((9.0, index, mask_owner))
                 mask_bridge_owners[index] = mask_owner
                 continue
-            if raw is None and record.get("segmentation_checked"):
+            if raw is None and record.get("segmentation_checked") and not (self.recall_seeds and record.get("recall_confirmed")):
                 # In segmentation mode, a missing raw ID with ambiguous or
                 # absent mask must NOT fall back to a weaker generic match.
                 observations[-1] = (index, record, vec)
@@ -363,8 +363,16 @@ class StableIdMatcher:
         for index, record, vec in observations:
             raw = record.get("track_id")
             stable = assigned.get(index)
+            confirmed_seed = (self.recall_seeds and record.get("recall_seed") and
+                              record.get("recall_confirmed") and
+                              float(record.get("confidence") or 0.) >= .25)
             seed = (self.recall_seeds and record.get("recall_seed") and
-                    float(record.get("confidence") or 0.) >= .55)
+                    (float(record.get("confidence") or 0.) >= .55 or confirmed_seed))
+            # A plausible but ambiguous existing ID must not create a new ID
+            # from a weak temporal candidate.
+            if confirmed_seed and raw is None and index in by_det and stable is None:
+                seed=False
+                confirmed_seed=False
             if stable is None and raw is None and not seed:
                 # A YOLO detection without a tracker ID may be displayed,
                 # but do not invent a new vehicle session for it.
@@ -378,7 +386,7 @@ class StableIdMatcher:
                 # sufficient evidence. Already matched existing tracks
                 # may still survive temporary confidence dips.
                 confidence = record.get("confidence")
-                if confidence is not None and float(confidence) < self.min_new_confidence:
+                if confidence is not None and float(confidence) < self.min_new_confidence and not confirmed_seed:
                     record["raw_track_id"] = raw
                     record["id_reassociated"] = False
                     record["track_id"] = None

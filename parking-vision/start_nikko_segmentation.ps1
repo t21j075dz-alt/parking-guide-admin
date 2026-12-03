@@ -14,6 +14,7 @@ param(
   [switch]$HighRecall,
   [switch]$Precision,
   [switch]$CoveredGarage,
+  [switch]$CoveredApproach,
   [ValidateRange(640,1920)]
   [int]$TileImgsz = 960,
   [ValidateRange(1,60)]
@@ -153,6 +154,10 @@ if ($Precision) {
 if ($CoveredGarage) {
   if (-not $Precision) { throw "-CoveredGarage requires -Precision" }
   $flags += "--covered-garage"
+}
+if ($CoveredApproach) {
+  if (-not $CoveredGarage) { throw "出入口の設定には -CoveredGarage が必要です。" }
+  $flags += "--covered-approach"
 }
 if ($RoiFile) { $flags += @("--roi-file",$RoiFile) }
 if ($RedrawRoi) { $flags += "--redraw-roi" }

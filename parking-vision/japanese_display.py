@@ -21,6 +21,8 @@ TERMS = {
     "NO ZONES": "区画設定なし",
     "POSSIBLE HIDDEN": "遮蔽の可能性",
     "PARTIAL CANDIDATE": "車体候補・未確定",
+    "ENTRY CANDIDATES": "進入候補",
+    "EXIT CANDIDATES": "退出候補",
     "COVERED:": "屋根付き：",
     "VISIBLE": "車両確認",
     "UNKNOWN": "未確認",
@@ -111,10 +113,10 @@ def glyph_mask(size,text):
     return np.asarray(mask),left,top
 
 class OverlayText:
-    def __init__(self,cv2,frame,width):
+    def __init__(self,cv2,frame,width,ui_scale=1.):
         self.cv2=cv2
-        self.scale=.43 if width<900 else .52
-        self.size=13 if width<900 else 15
+        self.scale=(.43 if width<900 else .52)*ui_scale
+        self.size=round((13 if width<900 else 15)*ui_scale)
         self.font=(japanese_font(self.size) if hasattr(frame,"dtype") else None)
         if hasattr(frame,"dtype") and self.font is None:
             warnings.warn("日本語フォントが見つかりません。英語表示に切り替えます。",RuntimeWarning,stacklevel=2)

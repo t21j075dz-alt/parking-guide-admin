@@ -55,9 +55,13 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
     if mode not in ("compact","detail","clean"):
         raise ValueError("unknown display mode")
     h,w=frame.shape[:2]
-    view=cv2.copyMakeBorder(frame.copy(),0,FOOTER,0,0,cv2.BORDER_CONSTANT,value=BG)
+    ui_scale=max(1.,min(2.4,w/960.))
+    def dy(offset):
+        return h+round(offset*ui_scale)
+    footer=round(FOOTER*ui_scale)
+    view=cv2.copyMakeBorder(frame.copy(),0,footer,0,0,cv2.BORDER_CONSTANT,value=BG)
     from japanese_display import OverlayText
-    painter=OverlayText(cv2,frame,w)
+    painter=OverlayText(cv2,frame,w,ui_scale=ui_scale)
     aa=cv2.LINE_AA
     phases=phases or {}
     demo_phases=demo_phases or {}
@@ -165,20 +169,20 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
         cv2.rectangle(view,(x,y),(r-1,b-1),BG,-1,aa)
         cv2.rectangle(view,(x,y),(r-1,b-1),color,1,aa)
         text(label,x+5,y+th+4,max_width=r-x-8,translated=True)
-    text(title,8,h+17)
-    text(subtitle,8,h+34,MUTED)
+    text(title,8,dy(17))
+    text(subtitle,8,dy(34),MUTED)
     if zones:
         counts=Counter(statuses.get(uid,"unknown") for uid in zones)
         for i,(name,key) in enumerate((("FREE","available"),("OCC","occupied"),("BLOCK","blocked"),("CHECK","unknown"))):
             x=4+i*(w-8)//4
             right=4+(i+1)*(w-8)//4-3
             if right>x:
-                cv2.rectangle(view,(x,h+41),(right,h+63),(42,49,60),-1,aa)
-                text(f"{name} {counts[key]}",x+4,h+56,STATES[key],right-x-7)
+                cv2.rectangle(view,(x,dy(41)),(right,dy(63)),(42,49,60),-1,aa)
+                text(f"{name} {counts[key]}",x+4,dy(56),STATES[key],right-x-7)
     else:
         counts=Counter(group(d.get("name","")) for d in vehicles+obstacles)
-        text(" | ".join(f"{k} {counts[k]}" for k in ("CAR","BIKE","PERSON","OBJECT")),8,h+56)
-    text(f"DETECTED {len(vehicles)+len(obstacles)} | HELD {len(held_vehicles)} | 3D {len(cuboids)} | LABELS HIDDEN {omitted}",8,h+78,MUTED)
+        text(" | ".join(f"{k} {counts[k]}" for k in ("CAR","BIKE","PERSON","OBJECT")),8,dy(56))
+    text(f"DETECTED {len(vehicles)+len(obstacles)} | HELD {len(held_vehicles)} | 3D {len(cuboids)} | LABELS HIDDEN {omitted}",8,dy(78),MUTED)
     # Timed vehicles first; rotate pages of the fixed-height footer by source time.
     rows.sort(key=lambda row:(row[5]=="-",row[0]))
     pages=max(1,(len(rows)+2)//3)
@@ -187,6 +191,6 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
     for j,row in enumerate([("ID","TYPE","CONF","ZONE","STATE","PARK TIME","NOTE")]+[r[:7] for r in rows[page*3:page*3+3]]):
         for i,value in enumerate(row):
             x=int(w*cols[i]); right=int(w*cols[i+1])
-            text(value,x,h+96+j*17,MUTED if j==0 else WHITE,right-x-4)
-    text((f"PAGE {page+1}/{pages} | " if pages>1 else "")+"~ = observed time | HELD/LOCK? = unobserved",8,h+168,MUTED)
+            text(value,x,dy(96+j*17),MUTED if j==0 else WHITE,right-x-4)
+    text((f"PAGE {page+1}/{pages} | " if pages>1 else "")+"~ = observed time | HELD/LOCK? = unobserved",8,dy(168),MUTED)
     return view

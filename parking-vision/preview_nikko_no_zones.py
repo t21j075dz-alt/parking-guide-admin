@@ -125,7 +125,8 @@ def count_frame(vehicles, blockers):
 
 
 def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
-                 mode="compact", tracker="", held=(), roi=None, covered_roi=None, covered_status=None):
+                 mode="compact", tracker="", held=(), roi=None, covered_roi=None, covered_status=None,
+                 approach_roi=None, gate_counts=None):
     from camera_display import render
     if roi:
         h,w=frame.shape[:2]
@@ -139,12 +140,21 @@ def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
         points=[(int(x*w),int(y*h)) for x,y in covered_roi]
         for a,b in zip(points,points[1:]+points[:1]):
             cv2.line(frame,a,b,(0,180,255),2,cv2.LINE_AA)
+    if approach_roi:
+        h,w=frame.shape[:2]
+        frame=frame.copy()
+        pts=[(int(x*w),int(y*h)) for x,y in approach_roi]
+        for a,b in zip(pts,pts[1:]+pts[:1]):
+            cv2.line(frame,a,b,(210,150,255),2,cv2.LINE_AA)
     title="RECORDED VIDEO / NOT LIVE"
     if covered_status is not None:
         state,visible,hidden=covered_status
         title+=f" | COVERED: {state} | SEEN {len(visible)} / POSSIBLE {len(hidden)}"
+    subtitle=f"TIME {frame_seconds:.1f}s | LOOP {cycle} | NO ZONES | {Path(tracker).stem.upper()}"
+    if gate_counts is not None:
+        subtitle+=f" | ENTRY CANDIDATES {gate_counts[0]} / EXIT CANDIDATES {gate_counts[1]}"
     return render(frame,{}, {},vehicles,blockers,title=title,
-                  subtitle=f"TIME {frame_seconds:.1f}s | LOOP {cycle} | NO ZONES | {Path(tracker).stem.upper()}",
+                  subtitle=subtitle,
                   mode=mode,cv2=cv2,held_vehicles=held,display_clock=frame_seconds)
 
 
@@ -163,6 +173,9 @@ def run(args):
     high_recall=getattr(args,"high_recall",False)
     precision=getattr(args,"precision",False)
     covered=getattr(args,"covered_garage",False)
+    use_approach=getattr(args,"covered_approach",False)
+    if use_approach and not covered:
+        raise ValueError("出入口の設定には屋根付き区画の指定が必要です")
     if covered and not precision:
         raise ValueError("--covered-garage requires --precision")
     if precision and not high_recall:
@@ -195,6 +208,7 @@ def run(args):
     writer = None
     recall_log = None
     covered_log = None
+    gate_log = None
     try:
         vehicle = YOLO(settings["model"])
         if args.segmentation_tracking and vehicle.task != "segment":
@@ -207,6 +221,9 @@ def run(args):
         tile_model=None
         covered_roi=None
         covered_tracker=None
+        temporal=None
+        gate=None
+        approach_roi=None
         if high_recall:
             from recall_tracking import choose_roi, roi_crop, secondary_records, merge_records, ContinuityDisplay, RecallLog, in_roi
             from recall_roi import load_roi, save_roi
@@ -232,11 +249,19 @@ def run(args):
                         raise ValueError("屋根付き区画の範囲設定には画面または保存済みROIが必要です")
                     covered_roi=choose_roi(first,cv2,title="Covered garage ROI",instruction="屋根と下端の露出車体を囲む｜Enter：確定　R：やり直し　Q：中止")
                 covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+            if use_approach:
+                from temporal_tracking import CoveredTransitions
+                approach_roi=(saved or {}).get("approach")
+                if not approach_roi:
+                    if args.no_window:
+                        raise ValueError("出入口の設定には画面または保存済み範囲が必要です")
+                    approach_roi=choose_roi(first,cv2,title="Covered approach ROI",instruction="屋根の外側の進入路を囲む（屋根範囲と重ねない）｜Enter：確定")
+                gate=CoveredTransitions(covered_roi,approach_roi)
             if roi is not None:
-                save_roi(roi_file,source,first.shape,roi,covered_roi or (saved or {}).get("covered"))
+                save_roi(roi_file,source,first.shape,roi,covered_roi or (saved or {}).get("covered"),approach_roi or (saved or {}).get("approach"))
                 print(f"【監視範囲保存】{roi_file}")
             elif covered:
-                save_roi(roi_file,source,first.shape,(saved or {}).get("parking"),covered_roi)
+                save_roi(roi_file,source,first.shape,(saved or {}).get("parking"),covered_roi,approach_roi or (saved or {}).get("approach"))
             if saved:
                 print(f"【監視範囲】保存済み設定を使用: {roi_file}")
             supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
@@ -245,6 +270,8 @@ def run(args):
             continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
             if precision:
                 from precision_tracking import detect_tiles, append_tiles
+                from temporal_tracking import TemporalCandidates
+                temporal=TemporalCandidates()
                 tile_model=YOLO(args.supplement_model)
                 print("【精度優先】タイル分割検出 / 初期検出補助 / 停車位置保持（最大12秒）")
             folder=Path(args.output).expanduser().resolve()
@@ -252,6 +279,11 @@ def run(args):
             recall_log=RecallLog(folder/("nikko_recall_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
             if covered:
                 covered_log=CoveredLog(folder/("nikko_covered_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
+            if gate is not None:
+                import csv
+                gate_log=open(folder/("nikko_covered_events_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"),"w",encoding="utf-8-sig",newline="")
+                gate_writer=csv.writer(gate_log)
+                gate_writer.writerow(["cycle","frame","seconds","stable_id","event"])
             print("【高検出率実験】追加学習モデル＋補助YOLO / ROI / 全フレーム / 補完表示は推定のみ")
         mask_found = 0
         if settings["obstacle_model_unavailable"]:
@@ -314,6 +346,10 @@ def run(args):
                         continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
                         if covered:
                             covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+                        if precision:
+                            temporal=TemporalCandidates()
+                        if use_approach:
+                            gate=CoveredTransitions(covered_roi,approach_roi)
                     frame_count = 0
                     start_clock = time.monotonic()
                     continue
@@ -349,6 +385,8 @@ def run(args):
                                 extra_people=append_tiles(extra_people,[d for d in tiles if d["name"]=="person"])
                     if covered and (frame_count-1)%getattr(args,"tile_every",1)==0:
                         vehicles=merge_covered(vehicles,covered_candidates(tile_model,adjusted,covered_roi,args.tile_imgsz))
+                    if temporal is not None:
+                        vehicles=temporal.update(vehicles,observed_at)
                     # StableIdMatcher returns NEW detection records with their
                     # verified IDs; it does not mutate the originals.
                     vehicles = stabilize_vehicle_ids(
@@ -363,6 +401,9 @@ def run(args):
                         if covered:
                             covered_status=covered_tracker.update(vehicles,observed_at)
                             covered_log.write(cycle,frame_count,observed_at,covered_status)
+                            if gate is not None:
+                                for tid,event in gate.update(vehicles,observed_at):
+                                    gate_writer.writerow([cycle,frame_count,round(observed_at,3),tid,event])
                         held=continuity.update(vehicles,observed_at,roi,extra_roi=covered_roi)
                         vehicles=[d for d in vehicles if in_roi(d["point"],roi) or
                                   (covered_roi and covered_match(d,covered_roi,frame.shape))]
@@ -384,7 +425,8 @@ def run(args):
                 view_frame = frame
                 last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2,
                                     mode=display_mode, tracker=settings["tracker"], held=held, roi=roi,
-                                    covered_roi=covered_roi, covered_status=covered_status)
+                                    covered_roi=covered_roi, covered_status=covered_status,
+                                    approach_roi=approach_roi,gate_counts=(gate.entries,gate.exits) if gate else None)
                 processed += 1
                 if output is not None:
                     if writer is None:
@@ -429,6 +471,10 @@ def run(args):
                         continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
                         if covered:
                             covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+                        if precision:
+                            temporal=TemporalCandidates()
+                        if use_approach:
+                            gate=CoveredTransitions(covered_roi,approach_roi)
                     frame_count = 0
                     cycle += 1
                     start_clock = time.monotonic()
@@ -444,6 +490,8 @@ def run(args):
             recall_log.close()
         if covered_log is not None:
             covered_log.close()
+        if gate_log is not None:
+            gate_log.close()
         if not args.no_window:
             cv2.destroyAllWindows()
 
@@ -481,6 +529,7 @@ def main(argv=None):
     parser.add_argument("--save-video", action="store_true", help="検出矩形を重ねたMP4を保存")
     parser.add_argument("--all-frames", action="store_true", help="間引かずに全フレーム解析")
     parser.add_argument("--loop", action="store_true", help="停止まで同じ元動画を繰り返す")
+    parser.add_argument("--covered-approach",action="store_true",help="屋根付き区画の外側の進入路を指定し移動候補を記録")
     parser.add_argument("--covered-garage",action="store_true",help="separate covered parking ROI and local crop")
     parser.add_argument("--precision",action="store_true",help="sliced detection and confirmed stationary hold")
     parser.add_argument("--tile-imgsz",type=int,default=960)
