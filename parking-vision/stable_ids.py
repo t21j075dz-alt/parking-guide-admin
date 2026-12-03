@@ -81,8 +81,10 @@ class Remembered:
 class StableIdMatcher:
     """全検出に対し1対1で割り当てる。重複・入れ替わりを抑制。"""
 
-    def __init__(self, max_missing=12.0):
+    def __init__(self, max_missing=12.0, min_new_confidence=.50, recall_seeds=False):
         self.max_missing = float(max_missing)
+        self.min_new_confidence = float(min_new_confidence)
+        self.recall_seeds = bool(recall_seeds)
         self.next_id = 1
         self.last = {}
         self.raw_to_stable = {}
@@ -293,7 +295,7 @@ class StableIdMatcher:
                 candidates.append((9.0, index, mask_owner))
                 mask_bridge_owners[index] = mask_owner
                 continue
-            if raw is None and record.get("segmentation_checked"):
+            if raw is None and record.get("segmentation_checked") and not (self.recall_seeds and record.get("recall_confirmed")):
                 # In segmentation mode, a missing raw ID with ambiguous or
                 # absent mask must NOT fall back to a weaker generic match.
                 observations[-1] = (index, record, vec)
@@ -361,7 +363,17 @@ class StableIdMatcher:
         for index, record, vec in observations:
             raw = record.get("track_id")
             stable = assigned.get(index)
-            if stable is None and raw is None:
+            confirmed_seed = (self.recall_seeds and record.get("recall_seed") and
+                              record.get("recall_confirmed") and
+                              float(record.get("confidence") or 0.) >= .25)
+            seed = (self.recall_seeds and record.get("recall_seed") and
+                    (float(record.get("confidence") or 0.) >= .55 or confirmed_seed))
+            # A plausible but ambiguous existing ID must not create a new ID
+            # from a weak temporal candidate.
+            if confirmed_seed and raw is None and index in by_det and stable is None:
+                seed=False
+                confirmed_seed=False
+            if stable is None and raw is None and not seed:
                 # A YOLO detection without a tracker ID may be displayed,
                 # but do not invent a new vehicle session for it.
                 output.append(record)
@@ -374,7 +386,7 @@ class StableIdMatcher:
                 # sufficient evidence. Already matched existing tracks
                 # may still survive temporary confidence dips.
                 confidence = record.get("confidence")
-                if confidence is not None and float(confidence) < .50:
+                if confidence is not None and float(confidence) < self.min_new_confidence and not confirmed_seed:
                     record["raw_track_id"] = raw
                     record["id_reassociated"] = False
                     record["track_id"] = None
@@ -391,18 +403,19 @@ class StableIdMatcher:
             velocity = (0., 0.)
             if prev is not None:
                 dt = float(now)-prev.seen
-                if .15 <= dt <= 4.:
+                if (.001 if self.recall_seeds else .15) <= dt <= 4.:
                     current = tuple(record["point"])
                     velocity = ((current[0]-prev.point[0])/dt,
                                 (current[1]-prev.point[1])/dt)
                     # Smooth fast turn/jitter, especially large changes in
                     # the YOLO bounding box as the car rotates.
-                    velocity = (.65*velocity[0]+.35*prev.velocity[0],
-                                .65*velocity[1]+.35*prev.velocity[1])
+                    alpha = min(.65, dt/.5) if self.recall_seeds else .65
+                    velocity = (alpha*velocity[0]+(1-alpha)*prev.velocity[0],
+                                alpha*velocity[1]+(1-alpha)*prev.velocity[1])
                 else:
                     velocity = prev.velocity
             self.last[stable] = Remembered(
-                stable, raw if raw is not None else previous_raw,
+                stable, raw if raw is not None else (previous_raw if previous_raw is not None else -1000000000-stable),
                 vehicle_group(record["name"]),
                 tuple(record["point"]), float(now),
                 vec if vec is not None else (prev.appearance if prev else None),

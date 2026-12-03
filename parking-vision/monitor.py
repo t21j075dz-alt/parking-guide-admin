@@ -164,6 +164,7 @@ class Vehicle:
     arrived_from_outside: bool = False
     entered_at: str = field(default_factory=utc_now)
     parked_at: str | None = None
+    parked_clock: float | None = None  # source clock, display only
     left_space_at: str | None = None
     exited_at: str | None = None
     last_seen_at: str = field(default_factory=utc_now)
@@ -246,6 +247,7 @@ class Vehicle:
                     self.park_anchor = point
                     # Camera started while already parked => start unknown.
                     self.parked_at = (self.candidate_started_at or utc_now()) if self.arrived_from_outside else None
+                    self.parked_clock = self.candidate_since if self.parked_at is not None else now
             else:
                 # A few lost zone samples are covered by smoothed_uid;
                 # real motion resets parking confirmation.
@@ -291,6 +293,7 @@ class Vehicle:
                     self.space_uid = self.smoothed_uid
                     self.park_anchor = point
                     self.parked_at = self.candidate_started_at or utc_now()
+                    self.parked_clock = self.candidate_since
                     self.candidate_uid = None
                     self.candidate_started_at = None
                     self.left_space_at = None
@@ -660,141 +663,32 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
 
 
 def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
-            segmentation_preview=False, segmentation_tracking=False):
-    """YOLOの認識結果を、研究発表で見返せる映像に描画する。
-
-    検出の囲み・クラス名・信頼度・追跡ID・駐車状態を必ず区別する。
-    OpenCVの文字機能は日本語非対応なので、英語ラベルと凡例を用いる。
-    生のカメラ画像は変更せず、別の画像を返す。
-    """
-    import cv2
-
-    height, width = frame.shape[:2]
-    phases = phases or {}
-    # 下部に説明帯を足し、白飛びした画像の上でも文字を読めるようにする。
-    view = cv2.copyMakeBorder(
-        frame.copy(), 0, 98, 0, 0, cv2.BORDER_CONSTANT, value=(22, 25, 29)
-    )
-    labels = {
-        "available": ("AVAILABLE", (70, 195, 70)),
-        "occupied": ("OCCUPIED", (0, 155, 255)),
-        "blocked": ("BLOCKED", (65, 70, 235)),
-        "unknown": ("UNKNOWN", (195, 195, 195)),
-    }
-
-    def draw_text(message, pos, scale=.52, color=(255, 255, 255), thickness=1):
-        x, y = int(pos[0]), int(pos[1])
-        x, y = max(4, x), max(16, y)
-        cv2.putText(view, message, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    scale, (0, 0, 0), thickness + 3, cv2.LINE_AA)
-        cv2.putText(view, message, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    scale, color, thickness, cv2.LINE_AA)
-
-    dense = len(zones) > 12
-    for uid, polygon in zones.items():
-        points = [(int(x * width), int(y * height)) for x, y in polygon]
-        state, color = labels.get(statuses.get(uid, "unknown"), labels["unknown"])
-        for first, second in zip(points, points[1:] + points[:1]):
-            cv2.line(view, first, second, color, 2 if dense else 3, cv2.LINE_AA)
-        if dense:
-            # 大量の区画に「space_042: OCCUPIED」と書くと映像を覆う。
-            # 区画内に読める大きさがある場合だけ短い番号を表示。
-            min_x, max_x = min(p[0] for p in points), max(p[0] for p in points)
-            min_y, max_y = min(p[1] for p in points), max(p[1] for p in points)
-            if max_x-min_x >= 26 and max_y-min_y >= 18:
-                label = uid.removeprefix("space_").lstrip("0") or "0"
-                center = ((min_x+max_x)//2-9, (min_y+max_y)//2+5)
-                draw_text(label, center, .38, color, 1)
-        else:
-            draw_text(f"{uid}: {state}", points[0], .58, color, 2)
-
-    for detection in vehicle_detections + obstacles:
-        # Correct ONLY the drawn tracking box. All state calculations retain
-        # the original YOLO detector bbox and bottom-footprint logic.
-        bbox = detection.get("display_bbox") or detection.get("bbox")
-        if not bbox or len(bbox) != 4:
-            continue
-        x1, y1, x2, y2 = (int(v) for v in bbox)
-        x1 = max(0, min(width - 1, x1))
-        x2 = max(0, min(width - 1, x2))
-        y1 = max(0, min(height - 1, y1))
-        y2 = max(0, min(height - 1, y2))
-        is_obstacle = detection in obstacles
-        unverified = (not is_obstacle and (detection.get("monitored") is False
-                        or detection.get("night_verified") is False))
-        color = ((125, 125, 125) if detection.get("near_vehicle") else (70, 80, 240)) if is_obstacle else (135, 145, 155) if unverified else (70, 255, 80)
-        cv2.rectangle(view, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
-        ident = detection.get("track_id")
-        if is_obstacle and detection.get("name") == "person":
-            track_label = ("ID" + str(ident)
-                           if detection.get("person_confirmed") and ident is not None
-                           else "ID:CHECKING")
-        elif is_obstacle:
-            track_label = ""  # traffic cones / carts do not have person IDs
-        else:
-            track_label = ("ID" + str(ident)) if ident is not None else "ID?"
-        confidence = detection.get("confidence")
-        value = f"{float(confidence):.2f}" if confidence is not None else "-"
-        phase = phases.get(int(ident), "") if ident is not None else ""
-        detected_name = detection.get('name', 'object')
-        if unverified:
-            detected_name += "? (UNVERIFIED)"
-        line = f"{detected_name} {track_label} {value}"
-        if detection.get("near_vehicle"):
-            line += " UNCERTAIN (near vehicle)"
-        if phase:
-            line += f" {phase.upper()}"
-        if detection.get("id_mask_bridged"):
-            line += " MASK-ID-BRIDGE"
-        if not is_obstacle and detection.get("monitored") is False:
-            line += " IGNORED: OUTSIDE CAMERA ZONES"
-        elif not is_obstacle and detection.get("night_verified") is False:
-            line += " NIGHT: NO APPROACH EVIDENCE"
-        text_y = y1 - 7 if y1 >= 31 else min(height - 8, y2 + 17)
-        draw_text(line, (x1, text_y), .48, color, 2)
-        if not is_obstacle:
-            zone_candidate = detection.get("zone_candidate")
-            phase_name = phases.get(int(ident), "") if ident is not None else ""
-            reported = zone_candidate or detection.get("zone_smoothed") or "?"
-            diagnostic = (f"ZONE {reported} ({detection.get('zone_basis', '?')}) "
-                          f"VOTES {detection.get('zone_votes', 0)} "
-                          f"STILL {int(bool(detection.get('stationary')))} "
-                          f"{phase_name.upper()}")
-            draw_text(diagnostic, (x1, min(height - 8, y2 + 16)),
-                      .43, (245, 210, 80), 1)
-            # 車体底面方式に統一。ホイール推定点は表示しない。
-
-    # RECではなくYOLO ANALYSIS。推論が間に合わずコマを複製しても
-    # 「毎フレーム新しい判定が走った」と誤解されないように時刻を固定。
-    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    draw_text(f"YOLO ANALYSIS AT {stamp}", (12, height + 25), .58, (255, 255, 255), 2)
-    draw_text(
-        f"VEHICLES VERIFIED: {sum(1 for v in vehicle_detections if v.get('night_verified', True) and v.get('monitored', True))}"
-        f" / DETECTED: {len(vehicle_detections)}   BLOCKERS: {len(obstacles)}"
-        "   GREEN=verified GRAY=unverified RED=obstacle",
-        (12, height + 50), .48,
-    )
-    draw_text(
-        "SPACE: GREEN=available ORANGE=occupied RED=blocked GRAY=unknown",
-        (12, height + 72), .45,
-    )
-    footer = ("SEGMENTATION TRACK: MASK + BOX ZONE FUSION / DRY RUN"
-              if segmentation_tracking else
-              "SEGMENTATION MASK: VISUAL ONLY / PARKING STATE: ORIGINAL"
-              if segmentation_preview else
-              "ZONE = CAR BOTTOM FOOTPRINT / NO WHEEL-CIRCLE ESTIMATION")
-    draw_text(footer, (12, height + 91), .40, (180, 185, 190))
-    # Keep the timing warning in the PowerShell log; repeated video frames
-    # still carry the same YOLO ANALYSIS timestamp.
-
-    return view
+            segmentation_preview=False, segmentation_tracking=False, *,
+            cuboids=(), demo_phases=None, video_seconds=None, mode="compact", tracker="",
+            parking_timers=None, display_clock=0.):
+    """Shared camera display, independent from inference and state."""
+    from camera_display import render
+    stamp=datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
+    title=("RECORDED VIDEO / NOT LIVE" if video_seconds is not None else "YOLO ANALYSIS AT "+stamp)
+    subtitle=(f"TIME {video_seconds:.1f}s | " if video_seconds is not None else "")
+    subtitle+=("SEG TRACK" if segmentation_tracking else "MASK PREVIEW" if segmentation_preview else "DETECTION")
+    if tracker:
+        subtitle+=" | "+Path(str(tracker)).stem.upper()
+    return render(frame,zones,statuses,vehicle_detections,obstacles,phases=phases,
+                  demo_phases=demo_phases,title=title,subtitle=subtitle,cuboids=cuboids,mode=mode,
+                  parking_timers=parking_timers,display_clock=display_clock)
 
 
 def main():
     parser = argparse.ArgumentParser(description="YOLO駐車場カメラ監視・車両追跡")
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
     parser.add_argument("--preview", action="store_true", help="検知範囲と状態を表示する")
+    parser.add_argument("--display-mode", choices=("compact","detail","clean"), default="compact")
     parser.add_argument("--dry-run", action="store_true", help="クラウドに書き込まず試す")
+    parser.add_argument("--tracker", choices=("config", "botsort", "bytetrack", "tracktrack"),
+                        default="config", help="追跡方式の比較（config=従来設定、変更はdry-run専用）")
+    parser.add_argument("--vehicle-cuboid", action="store_true",
+                        help="3D車両ボックスの比較実験（dry-run専用、満空判定は変更しない）")
     parser.add_argument("--segmentation-preview", action="store_true",
                         help="車両輪郭の研究用プレビューを追加（駐車判定は変更しない）")
     parser.add_argument("--segmentation-tracking", action="store_true",
@@ -823,6 +717,12 @@ def main():
     parser.add_argument("--verified-empty", default="",
                         help="録画の冒頭で目視確認した空き区画ID（カンマ区切り、省略可能）")
     args = parser.parse_args()
+    if args.tracker != "config" and not args.dry_run:
+        parser.error("--tracker override requires --dry-run")
+    if args.vehicle_cuboid:
+        if not args.dry_run:
+            parser.error("--vehicle-cuboid requires --dry-run; no cloud publishing")
+        args.segmentation_tracking = True
     if args.legacy_zone_geometry and not args.segmentation_tracking:
         raise ValueError("--legacy-zone-geometry は --segmentation-tracking と併用してください")
     if args.segmentation_tracking:
@@ -855,6 +755,9 @@ def main():
     except ImportError as ex:
         raise SystemExit("必要なライブラリがありません。python -m pip install -r requirements.txt") from ex
 
+    from tracker_selection import select_tracker
+    tracker_file = select_tracker(args.tracker, str(config.get("tracker_file", DEFAULT_TRACKER)))
+    print(f"【追跡方式】{tracker_file}")
     camera = None
     if video_mode:
         from video_replay import VideoReplay
@@ -963,6 +866,12 @@ def main():
         snapshots = None if video_mode else SnapshotPublisher(writer, config)
     stable_ids = StableIdMatcher(max_missing=float(config.get("reid_window_seconds", 12)))
     box_smoother = DisplayBoxSmoother() if args.segmentation_tracking else None
+    cuboid_tracker = None
+    cuboid_recorder = None
+    if args.vehicle_cuboid:
+        from vehicle_cuboid import VehicleCuboids, CuboidRecorder, draw_cuboids
+        cuboid_tracker = VehicleCuboids(config)
+        print("【3Dボックス】比較検証専用 / " + ("calibrated estimate" if cuboid_tracker.p is not None else "illustrative only (no camera projection)"))
     stable_people = PersonIdStabilizer(visible_seconds=1.0)
     traffic_safety = CrowdSafetyMonitor(
         spaces=config.get("space_zones", {}),
@@ -997,6 +906,8 @@ def main():
     try:
         folder = recording.start()
         diagnostic_recorder = ParkingDiagnosticRecorder(folder)
+        if cuboid_tracker is not None:
+            cuboid_recorder = CuboidRecorder(folder)
         person_diagnostic_recorder = PersonDiagnosticRecorder(folder)
         if segmentation_model is not None:
             segmentation_diagnostic_recorder = SegmentationDiagnosticRecorder(
@@ -1063,6 +974,8 @@ def main():
                     initially_confirmed_empty_uids=(verified_video_empty if nikko_replay else None))
                 if box_smoother is not None:
                     box_smoother = DisplayBoxSmoother()
+                if cuboid_tracker is not None:
+                    cuboid_tracker = VehicleCuboids(config)
                 tracks = VehicleTracker(config["facility_id"], config["camera_id"],
                                         float(config.get("park_seconds", 5)),
                                         lost_seconds=float(config.get("reid_window_seconds", 12)))
@@ -1095,7 +1008,7 @@ def main():
             vehicles, blockers = infer_frame(
                 vehicle_model, obstacle_model, frame,
                 float(config.get("tracking_confidence", 0.15)),
-                tracker_file=str(config.get("tracker_file", DEFAULT_TRACKER)),
+                tracker_file=tracker_file,
                 image_size=int(config.get("image_size", 960)),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
@@ -1110,7 +1023,7 @@ def main():
                     segmentation_results = infer_segments(
                         segmentation_model, segmentation_frame,
                         segmentation_settings, tracking=True,
-                        tracker_file=str(config.get("tracker_file", DEFAULT_TRACKER)),
+                        tracker_file=tracker_file,
                         confidence=min(.10, float(config.get("tracking_confidence", .15))),
                     )
                     vehicles = tracked_segment_detections(
@@ -1184,6 +1097,10 @@ def main():
                         vehicle["display_bbox"] = box
             if box_smoother is not None:
                 box_smoother.update(vehicles, track_now, frame.shape)
+            cuboid_items = (cuboid_tracker.update(vehicles, track_now, frame.shape, zones)
+                            if cuboid_tracker is not None else [])
+            if cuboid_recorder is not None:
+                cuboid_recorder.write(cuboid_items, track_now, handled_cycle_number)
             events = tracks.update(verified_vehicles, zones,
                                    config.get("exit_zone", []), track_now)
             for event in events:
@@ -1218,6 +1135,9 @@ def main():
                     recording.log_status(statuses)
             # ネットワーク更新が遅くても、推論直後の判定映像を先に保存する。
             phases = {int(tid): record.phase for tid, record in tracks.vehicles.items()}
+            from parking_display_timer import live_timers, recorded_timers
+            parking_timers = (recorded_timers(demo_machine.stalls, track_now) if video_mode
+                              else live_timers(tracks.vehicles, track_now))
             for detection in vehicles:
                 ident = detection.get("track_id")
                 detection["phase"] = phases.get(int(ident), "untracked") if ident is not None else "untracked"
@@ -1227,21 +1147,19 @@ def main():
             )
             if segmentation_diagnostic_recorder is not None:
                 segmentation_diagnostic_recorder.write(vehicles, track_now)
-            annotated_frame = (draw_vehicle_contours(frame, vehicles)
-                               if segmentation_model is not None else frame)
+            # Segmentation contours are retained for inference, not painted.
+            annotated_frame = frame
+            if cuboid_tracker is not None and args.display_mode != "clean":
+                annotated_frame = draw_cuboids(annotated_frame, cuboid_items, labels=False)
             annotated = overlay(
                 annotated_frame, zones, statuses, vehicles, blockers,
                 phases, segmentation_preview=segmentation_model is not None,
-                segmentation_tracking=args.segmentation_tracking,
+                segmentation_tracking=args.segmentation_tracking, cuboids=cuboid_items,
+                demo_phases=demo_phases,
+                video_seconds=(recording.frame_index / recording.fps if video_mode else None),
+                mode=args.display_mode, tracker=tracker_file,
+                parking_timers=parking_timers, display_clock=track_now,
             )
-            if video_mode:
-                from video_demo_support import draw_demo_phase_labels
-                annotated = draw_demo_phase_labels(
-                    annotated, cv2, zones, demo_phases
-                )
-                annotated = draw_demo_watermark(
-                    annotated, cv2, recording.frame_index / recording.fps
-                )
             visual_recorder.write(annotated, now=time.monotonic())
             should_send = changed or now - last_push >= 5 or (bool(pending_sessions) and now - last_push >= 1)
             if should_send:
@@ -1312,6 +1230,8 @@ def main():
             person_diagnostic_recorder.close()
         if segmentation_diagnostic_recorder is not None:
             segmentation_diagnostic_recorder.close()
+        if cuboid_recorder is not None:
+            cuboid_recorder.close()
         recording.close()  # 停止・通信断時にも動画とCSVを確定する。
         if writer and video_mode:
             try:

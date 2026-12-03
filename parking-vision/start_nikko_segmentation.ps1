@@ -5,8 +5,26 @@ param(
   [string]$SegmentationModel = "",
   [ValidateSet("High","Maximum","Standard")]
   [string]$Quality = "High",
+  [ValidateSet("Config","BoTSORT","ByteTrack","TrackTrack")]
+  [string]$Tracker = "Config",
+  [ValidateSet("Compact","Detail","Clean")]
+  [string]$DisplayMode = "Compact",
   [switch]$Loop,
   [switch]$SaveVideo,
+  [switch]$HighRecall,
+  [switch]$Precision,
+  [switch]$CoveredGarage,
+  [switch]$CoveredApproach,
+  [ValidateRange(640,1920)]
+  [int]$TileImgsz = 960,
+  [ValidateRange(1,60)]
+  [int]$TileEvery = 1,
+  [string]$RoiFile = "",
+  [switch]$RedrawRoi,
+  [switch]$FullFrame,
+  [string]$SupplementModel = "yolo11m.pt",
+  [ValidateRange(640,1920)]
+  [int]$SupplementImgsz = 1600,
   [switch]$AllFrames
 )
 $ErrorActionPreference = "Stop"
@@ -121,11 +139,29 @@ $flags=@(
   "--config",(Join-Path $PSScriptRoot "config.json"),
   "--segmentation-tracking",
   "--segmentation-model",$SegmentationModel,
-  "--segmentation-quality",$Quality.ToLowerInvariant()
+  "--segmentation-quality",$Quality.ToLowerInvariant(),
+  "--tracker",$Tracker.ToLowerInvariant(),
+  "--display-mode",$DisplayMode.ToLowerInvariant()
 )
 if ($Loop) { $flags += "--loop" }
 if ($SaveVideo) { $flags += "--save-video" }
 if ($AllFrames) { $flags += "--all-frames" }
+if ($HighRecall) { $flags += @("--high-recall","--supplement-model",$SupplementModel,"--supplement-imgsz",$SupplementImgsz) }
+if ($Precision) {
+  if (-not $HighRecall) { throw "-Precision requires -HighRecall" }
+  $flags += @("--precision","--tile-imgsz",$TileImgsz,"--tile-every",$TileEvery)
+}
+if ($CoveredGarage) {
+  if (-not $Precision) { throw "-CoveredGarage requires -Precision" }
+  $flags += "--covered-garage"
+}
+if ($CoveredApproach) {
+  if (-not $CoveredGarage) { throw "出入口の設定には -CoveredGarage が必要です。" }
+  $flags += "--covered-approach"
+}
+if ($RoiFile) { $flags += @("--roi-file",$RoiFile) }
+if ($RedrawRoi) { $flags += "--redraw-roi" }
+if ($FullFrame) { $flags += "--full-frame" }
 & $python @flags
 if ($LASTEXITCODE -ne 0) { throw "車両輪郭プレビューの実行に失敗しました。" }
 Write-Host "【完了】モデルと検出した輪郭を確認してください。"

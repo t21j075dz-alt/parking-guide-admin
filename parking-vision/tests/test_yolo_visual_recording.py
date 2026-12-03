@@ -66,6 +66,9 @@ class Cv2Stub:
     def line(self, frame, first, second, color, thickness, antialias):
         pass
 
+    def getTextSize(self, message, font, scale, thickness):
+        return ((max(1, int(len(message)*scale*12)), 10), 3)
+
     def putText(self, frame, message, place, font, scale, color, thickness, antialias):
         self.texts.append(message)
 
@@ -141,13 +144,10 @@ class AnnotatedRecordingTest(unittest.TestCase):
                 [detected_car], [person], {15: "parked"},
             )
         self.assertEqual(raw.shape, (480, 640, 3))
-        self.assertEqual(annotated.shape, (578, 640, 3))
-        self.assertEqual(len(fake_cv2.boxes), 2)
+        self.assertEqual(annotated.shape, (656, 640, 3))
         written = " ".join(fake_cv2.texts)
-        self.assertIn("space_002: OCCUPIED", written)
-        self.assertIn("car ID15 0.82 PARKED", written)
-        self.assertIn("person ID:CHECKING 0.76", written)
-        self.assertIn("YOLO ANALYSIS AT", written)
+        for token in ("OCC 1", "V15", "82%", "PARKED", "P?", "76%", "YOLO ANALYSIS AT"):
+            self.assertIn(token, written)
 
 
 if __name__ == "__main__":

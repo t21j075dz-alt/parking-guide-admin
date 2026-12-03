@@ -103,7 +103,7 @@ def validate_source(filename):
         raise ValueError("動画が見つからないか未対応の形式です: " + str(path))
     if path.stat().st_size < 1:
         raise ValueError("動画が空です")
-    if path.name.startswith("YOLO判定_") or path.name.lower().startswith("yolo_annotated"):
+    if path.name.startswith("YOLO判定_") or path.name.lower().startswith(("yolo_annotated","nikko_yolo_","nikko_recall_")):
         raise ValueError("判定結果を重ねた動画ではなく、元の撮影映像を選んでください")
     return path
 
@@ -124,49 +124,38 @@ def count_frame(vehicles, blockers):
     return {key: counts[key] for key in ("vehicles", "bikes", "people", "obstacles")}
 
 
-def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2):
-    """元フレームとは別の描画用コピーに、区画線なしで検知矩形だけ描く。"""
-    height, width = frame.shape[:2]
-    canvas = cv2.copyMakeBorder(frame.copy(), 0, 82, 0, 0, cv2.BORDER_CONSTANT,
-                                value=(22, 27, 32))
-    colors = {
-        "vehicles": (55, 218, 90), "bikes": (240, 175, 65),
-        "people": (65, 210, 240), "obstacles": (95, 105, 240),
-    }
-    for item in vehicles + blockers:
-        box = item.get("display_bbox") or item.get("bbox")
-        if not box or len(box) != 4:
-            continue
-        x1, y1, x2, y2 = (int(v) for v in box)
-        x1, y1 = max(0, min(width - 1, x1)), max(0, min(height - 1, y1))
-        x2, y2 = max(0, min(width - 1, x2)), max(0, min(height - 1, y2))
-        if x2 <= x1 or y2 <= y1:
-            continue
-        group = detection_category(item.get("name", ""))
-        color = colors[group]
-        cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
-        confidence = item.get("confidence", 0)
-        track = item.get("track_id")
-        label = f"{item.get('name', 'object')} {float(confidence):.2f}"
-        if track is not None:
-            label += f" ID:{track}"
-        (text_w, text_h), baseline = cv2.getTextSize(
-            label, cv2.FONT_HERSHEY_SIMPLEX, .48, 1)
-        top = max(0, y1 - text_h - 8)
-        right = min(width - 1, x1 + text_w + 8)
-        cv2.rectangle(canvas, (x1, top), (right, top + text_h + 8), color, -1)
-        cv2.putText(canvas, label, (x1 + 4, top + text_h + 3),
-                    cv2.FONT_HERSHEY_SIMPLEX, .48, (10, 19, 28), 1, cv2.LINE_AA)
-
-    counts = count_frame(vehicles, blockers)
-    summary = ("VEHICLES {vehicles} | BIKES {bikes} | PEOPLE {people} | OTHER {obstacles}"
-               .format(**counts))
-    cv2.putText(canvas, summary, (12, height + 28),
-                cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(canvas, f"RECORDING / NOT LIVE | NO PARKING ZONES | "
-                f"TIME {frame_seconds:.1f}s | LOOP {cycle}", (12, height + 57),
-                cv2.FONT_HERSHEY_SIMPLEX, .52, (205, 210, 220), 1, cv2.LINE_AA)
-    return canvas
+def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
+                 mode="compact", tracker="", held=(), roi=None, covered_roi=None, covered_status=None,
+                 approach_roi=None, gate_counts=None):
+    from camera_display import render
+    if roi:
+        h,w=frame.shape[:2]
+        frame=frame.copy()
+        points=[(int(x*w),int(y*h)) for x,y in roi]
+        for a,b in zip(points,points[1:]+points[:1]):
+            cv2.line(frame,a,b,(255,220,0),2,cv2.LINE_AA)
+    if covered_roi:
+        h,w=frame.shape[:2]
+        frame=frame.copy()
+        points=[(int(x*w),int(y*h)) for x,y in covered_roi]
+        for a,b in zip(points,points[1:]+points[:1]):
+            cv2.line(frame,a,b,(0,180,255),2,cv2.LINE_AA)
+    if approach_roi:
+        h,w=frame.shape[:2]
+        frame=frame.copy()
+        pts=[(int(x*w),int(y*h)) for x,y in approach_roi]
+        for a,b in zip(pts,pts[1:]+pts[:1]):
+            cv2.line(frame,a,b,(210,150,255),2,cv2.LINE_AA)
+    title="RECORDED VIDEO / NOT LIVE"
+    if covered_status is not None:
+        state,visible,hidden=covered_status
+        title+=f" | COVERED: {state} | SEEN {len(visible)} / POSSIBLE {len(hidden)}"
+    subtitle=f"TIME {frame_seconds:.1f}s | LOOP {cycle} | NO ZONES | {Path(tracker).stem.upper()}"
+    if gate_counts is not None:
+        subtitle+=f" | ENTRY CANDIDATES {gate_counts[0]} / EXIT CANDIDATES {gate_counts[1]}"
+    return render(frame,{}, {},vehicles,blockers,title=title,
+                  subtitle=subtitle,
+                  mode=mode,cv2=cv2,held_vehicles=held,display_clock=frame_seconds)
 
 
 def run(args):
@@ -175,17 +164,32 @@ def run(args):
         from ultralytics import YOLO
         from monitor import infer_frame, detector_boxes, VEHICLE_NAMES, BLOCKING_NAMES, CLASS_ALIASES
         from segmentation_quality import infer_segments
-        from vehicle_segmentation import tracked_segment_detections, draw_vehicle_contours
+        from vehicle_segmentation import tracked_segment_detections
         from stable_ids import StableIdMatcher
         from night_vision import inference_frame
     except ImportError as exc:
         raise RuntimeError("YOLO/OpenCVが必要です。研究用venvのrequirements.txtを確認してください") from exc
 
+    high_recall=getattr(args,"high_recall",False)
+    precision=getattr(args,"precision",False)
+    covered=getattr(args,"covered_garage",False)
+    use_approach=getattr(args,"covered_approach",False)
+    if use_approach and not covered:
+        raise ValueError("出入口の設定には屋根付き区画の指定が必要です")
+    if covered and not precision:
+        raise ValueError("--covered-garage requires --precision")
+    if precision and not high_recall:
+        raise ValueError("--precision requires --high-recall")
+    if high_recall and not args.segmentation_tracking:
+        raise ValueError("high-recall requires segmentation tracking")
     source = validate_source(args.video)
     settings = (read_segmentation_preview_settings(
         args.config, args.segmentation_model, args.segmentation_quality,
         args.segmentation_imgsz) if args.segmentation_tracking
         else read_model_settings(args.config, args.model))
+    from tracker_selection import select_tracker
+    settings["tracker"] = select_tracker(getattr(args, "tracker", "config"), settings["tracker"])
+    print(f"【追跡方式】{settings['tracker']}")
     capture = cv2.VideoCapture(str(source))
     if not capture.isOpened():
         capture.release()
@@ -202,12 +206,85 @@ def run(args):
     processed = 0
     output = None
     writer = None
+    recall_log = None
+    covered_log = None
+    gate_log = None
     try:
         vehicle = YOLO(settings["model"])
         if args.segmentation_tracking and vehicle.task != "segment":
             raise ValueError("選択した重みは輪郭モデルではありません。task=segmentの.ptを選んでください")
         extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
-        stable_ids = StableIdMatcher(max_missing=12.0) if args.segmentation_tracking else None
+        stable_ids = StableIdMatcher(max_missing=12.0, min_new_confidence=.40 if high_recall else .50, recall_seeds=precision) if args.segmentation_tracking else None
+        roi=None
+        supplemental=None
+        continuity=None
+        tile_model=None
+        covered_roi=None
+        covered_tracker=None
+        temporal=None
+        gate=None
+        approach_roi=None
+        if high_recall:
+            from recall_tracking import choose_roi, roi_crop, secondary_records, merge_records, ContinuityDisplay, RecallLog, in_roi
+            from recall_roi import load_roi, save_roi
+            folder=Path(args.output).expanduser().resolve()
+            folder.mkdir(parents=True,exist_ok=True)
+            roi_file=Path(args.roi_file).expanduser().resolve() if getattr(args,"roi_file","") else folder/(source.stem+"_roi.json")
+            ok,first=capture.read()
+            if not ok:
+                raise ValueError("監視範囲設定用の映像を読み込めません")
+            capture.set(cv2.CAP_PROP_POS_FRAMES,0)
+            saved=None if getattr(args,"redraw_roi",False) else load_roi(roi_file,source,first.shape)
+            if not getattr(args,"full_frame",False):
+                roi=saved.get("parking") if saved else None
+                if not roi:
+                    if args.no_window:
+                        raise ValueError("監視範囲の設定には画面または保存済みROIが必要です")
+                    roi=choose_roi(first,cv2)
+            if covered:
+                from covered_tracking import covered_candidates, merge_covered, CoveredObservation, CoveredLog, covered_match
+                covered_roi=saved.get("covered") if saved else None
+                if not covered_roi:
+                    if args.no_window:
+                        raise ValueError("屋根付き区画の範囲設定には画面または保存済みROIが必要です")
+                    covered_roi=choose_roi(first,cv2,title="Covered garage ROI",instruction="屋根と下端の露出車体を囲む｜Enter：確定　R：やり直し　Q：中止")
+                covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+            if use_approach:
+                from temporal_tracking import CoveredTransitions
+                approach_roi=(saved or {}).get("approach")
+                if not approach_roi:
+                    if args.no_window:
+                        raise ValueError("出入口の設定には画面または保存済み範囲が必要です")
+                    approach_roi=choose_roi(first,cv2,title="Covered approach ROI",instruction="屋根の外側の進入路を囲む（屋根範囲と重ねない）｜Enter：確定")
+                gate=CoveredTransitions(covered_roi,approach_roi)
+            if roi is not None:
+                save_roi(roi_file,source,first.shape,roi,covered_roi or (saved or {}).get("covered"),approach_roi or (saved or {}).get("approach"))
+                print(f"【監視範囲保存】{roi_file}")
+            elif covered:
+                save_roi(roi_file,source,first.shape,(saved or {}).get("parking"),covered_roi,approach_roi or (saved or {}).get("approach"))
+            if saved:
+                print(f"【監視範囲】保存済み設定を使用: {roi_file}")
+            supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
+            if supplemental.task not in ("detect","segment"):
+                raise ValueError("Supplemental model must be detect or segment")
+            continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
+            if precision:
+                from precision_tracking import detect_tiles, append_tiles
+                from temporal_tracking import TemporalCandidates
+                temporal=TemporalCandidates()
+                tile_model=YOLO(args.supplement_model)
+                print("【精度優先】タイル分割検出 / 初期検出補助 / 停車位置保持（最大12秒）")
+            folder=Path(args.output).expanduser().resolve()
+            folder.mkdir(parents=True,exist_ok=True)
+            recall_log=RecallLog(folder/("nikko_recall_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
+            if covered:
+                covered_log=CoveredLog(folder/("nikko_covered_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
+            if gate is not None:
+                import csv
+                gate_log=open(folder/("nikko_covered_events_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"),"w",encoding="utf-8-sig",newline="")
+                gate_writer=csv.writer(gate_log)
+                gate_writer.writerow(["cycle","frame","seconds","stable_id","event"])
+            print("【高検出率実験】追加学習モデル＋補助YOLO / ROI / 全フレーム / 補完表示は推定のみ")
         mask_found = 0
         if settings["obstacle_model_unavailable"]:
             print("【注意】障害物モデルの重みが見つかりません。対応する検出のみ表示します。")
@@ -245,7 +322,7 @@ def run(args):
         while True:
             if not pause:
                 # 保存用動画では全フレームを判定して、動画の再生時間を保つ。
-                if not args.save_video and not args.all_frames:
+                if not high_recall and not args.save_video and not args.all_frames:
                     wanted = int((time.monotonic() - start_clock) * fps)
                     if wanted > frame_count + 1 and (total <= 0 or wanted < total):
                         capture.set(cv2.CAP_PROP_POS_FRAMES, wanted)
@@ -263,12 +340,24 @@ def run(args):
                     vehicle = YOLO(settings["model"])
                     extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
                     if args.segmentation_tracking:
-                        stable_ids = StableIdMatcher(max_missing=12.0)
+                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50,recall_seeds=precision)
+                    if high_recall:
+                        supplemental=YOLO(args.supplement_model)
+                        continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
+                        if covered:
+                            covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+                        if precision:
+                            temporal=TemporalCandidates()
+                        if use_approach:
+                            gate=CoveredTransitions(covered_roi,approach_roi)
                     frame_count = 0
                     start_clock = time.monotonic()
                     continue
                 frame_count += 1
                 observed_at = (frame_count - 1) / fps
+                held=[]
+                covered_status=None
+                extra_people=[]
                 if args.segmentation_tracking:
                     adjusted, _, _ = inference_frame(
                         frame, mode=settings["night_vision_mode"])
@@ -278,12 +367,47 @@ def run(args):
                         confidence=min(.10, settings["confidence"]))[0]
                     vehicles = tracked_segment_detections(
                         result, frame.shape, VEHICLE_NAMES, CLASS_ALIASES)
+                    if high_recall:
+                        cropped,offset=roi_crop(adjusted,roi)
+                        supplement=supplemental.track(cropped,persist=True,tracker=settings["tracker"],
+                            imgsz=args.supplement_imgsz,conf=.15,iou=.65,max_det=300,verbose=False)[0]
+                        secondary=secondary_records(supplement,frame.shape,offset,include_people=precision)
+                        extra_people=[d for d in secondary if d["name"]=="person"]
+                        vehicles=merge_records(vehicles,[d for d in secondary if d["name"]!="person"])
+                        if precision:
+                            for observation in vehicles:
+                                if observation.get("track_id") is None and observation.get("detection_source")=="supplement":
+                                    observation["recall_seed"]=True
+                            interval=getattr(args,"tile_every",1)
+                            if (frame_count-1)%interval==0:
+                                tiles=detect_tiles(tile_model,adjusted,roi,imgsz=args.tile_imgsz)
+                                vehicles=append_tiles(vehicles,[d for d in tiles if d["name"]!="person"])
+                                extra_people=append_tiles(extra_people,[d for d in tiles if d["name"]=="person"])
+                    if covered and (frame_count-1)%getattr(args,"tile_every",1)==0:
+                        vehicles=merge_covered(vehicles,covered_candidates(tile_model,adjusted,covered_roi,args.tile_imgsz))
+                    if temporal is not None:
+                        vehicles=temporal.update(vehicles,observed_at)
                     # StableIdMatcher returns NEW detection records with their
                     # verified IDs; it does not mutate the originals.
                     vehicles = stabilize_vehicle_ids(
                         stable_ids, vehicles, observed_at, frame)
                     blockers = detector_boxes(
                         result, frame.shape[1], frame.shape[0], BLOCKING_NAMES)
+                    if high_recall:
+                        if precision:
+                            # Person tracking remains separate from vehicle IDs.
+                            extra_people=[dict(d,track_id=None) for d in extra_people if in_roi(d["point"],roi)]
+                            blockers=append_tiles(blockers,extra_people)
+                        if covered:
+                            covered_status=covered_tracker.update(vehicles,observed_at)
+                            covered_log.write(cycle,frame_count,observed_at,covered_status)
+                            if gate is not None:
+                                for tid,event in gate.update(vehicles,observed_at):
+                                    gate_writer.writerow([cycle,frame_count,round(observed_at,3),tid,event])
+                        held=continuity.update(vehicles,observed_at,roi,extra_roi=covered_roi)
+                        vehicles=[d for d in vehicles if in_roi(d["point"],roi) or
+                                  (covered_roi and covered_match(d,covered_roi,frame.shape))]
+                        recall_log.write(cycle,frame_count,observed_at,vehicles,held)
                     mask_found += sum(
                         bool(d.get("segmentation_contour")) for d in vehicles)
                 else:
@@ -296,9 +420,13 @@ def run(args):
                 counts = count_frame(vehicles, blockers)
                 for key, count in counts.items():
                     per_frame_peaks[key] = max(per_frame_peaks[key], count)
-                view_frame = (draw_vehicle_contours(frame, vehicles)
-                              if args.segmentation_tracking else frame)
-                last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2)
+                display_mode = getattr(args, "display_mode", "compact")
+                # Contours remain in the detection records; never paint the yellow outline.
+                view_frame = frame
+                last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2,
+                                    mode=display_mode, tracker=settings["tracker"], held=held, roi=roi,
+                                    covered_roi=covered_roi, covered_status=covered_status,
+                                    approach_roi=approach_roi,gate_counts=(gate.entries,gate.exits) if gate else None)
                 processed += 1
                 if output is not None:
                     if writer is None:
@@ -337,7 +465,16 @@ def run(args):
                     vehicle = YOLO(settings["model"])
                     extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
                     if args.segmentation_tracking:
-                        stable_ids = StableIdMatcher(max_missing=12.0)
+                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50,recall_seeds=precision)
+                    if high_recall:
+                        supplemental=YOLO(args.supplement_model)
+                        continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
+                        if covered:
+                            covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+                        if precision:
+                            temporal=TemporalCandidates()
+                        if use_approach:
+                            gate=CoveredTransitions(covered_roi,approach_roi)
                     frame_count = 0
                     cycle += 1
                     start_clock = time.monotonic()
@@ -349,6 +486,12 @@ def run(args):
         capture.release()
         if writer is not None:
             writer.release()
+        if recall_log is not None:
+            recall_log.close()
+        if covered_log is not None:
+            covered_log.close()
+        if gate_log is not None:
+            gate_log.close()
         if not args.no_window:
             cv2.destroyAllWindows()
 
@@ -371,6 +514,8 @@ def main(argv=None):
     parser.add_argument("--video", required=True, help="元動画ファイル（Gドライブ等）")
     parser.add_argument("--config", default="config.json", help="モデル設定を読み取るJSON")
     parser.add_argument("--model", default="", help="従来の検出モデル.pt（通常モードのみ）")
+    parser.add_argument("--tracker", choices=("config", "botsort", "bytetrack", "tracktrack"),
+                        default="config", help="追跡方式（config=既存設定）")
     parser.add_argument("--segmentation-tracking", action="store_true",
                         help="駐車枠なしで車両輪郭と追跡IDを同一-segモデルから表示")
     parser.add_argument("--segmentation-model", default="",
@@ -384,9 +529,31 @@ def main(argv=None):
     parser.add_argument("--save-video", action="store_true", help="検出矩形を重ねたMP4を保存")
     parser.add_argument("--all-frames", action="store_true", help="間引かずに全フレーム解析")
     parser.add_argument("--loop", action="store_true", help="停止まで同じ元動画を繰り返す")
+    parser.add_argument("--covered-approach",action="store_true",help="屋根付き区画の外側の進入路を指定し移動候補を記録")
+    parser.add_argument("--covered-garage",action="store_true",help="separate covered parking ROI and local crop")
+    parser.add_argument("--precision",action="store_true",help="sliced detection and confirmed stationary hold")
+    parser.add_argument("--tile-imgsz",type=int,default=960)
+    parser.add_argument("--tile-every",type=int,default=1,help="tile inference every N source frames")
+    parser.add_argument("--roi-file",default="",help="saved ROI JSON path")
+    parser.add_argument("--redraw-roi",action="store_true",help="reselect the saved ROI")
+    parser.add_argument("--high-recall",action="store_true",help="secondary detector and ROI continuity experiment")
+    parser.add_argument("--full-frame",action="store_true",help="use entire frame instead of interactive ROI")
+    parser.add_argument("--supplement-model",default="yolo11m.pt")
+    parser.add_argument("--supplement-imgsz",type=int,default=1600)
+    parser.add_argument("--display-mode", choices=("compact","detail","clean"), default="compact")
     parser.add_argument("--no-window", action="store_true", help="GUI不要の場合")
     parser.add_argument("--max-frames", type=int, default=0, help="先頭から試す解析フレーム数")
     args = parser.parse_args(argv)
+    if args.precision and not args.high_recall:
+        parser.error("--precision requires --high-recall")
+    if not 1<=args.tile_every<=60:
+        parser.error("--tile-every must be 1..60")
+    if not 640<=args.tile_imgsz<=1920:
+        parser.error("--tile-imgsz must be 640..1920")
+    if args.high_recall:
+        args.all_frames=True
+        if not 640<=args.supplement_imgsz<=1920:
+            parser.error("--supplement-imgsz must be 640..1920")
     if args.segmentation_tracking and not args.segmentation_model:
         parser.error("車両輪郭モデル（--segmentation-model）を指定してください")
     if args.max_frames < 0:
