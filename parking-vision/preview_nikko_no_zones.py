@@ -103,7 +103,7 @@ def validate_source(filename):
         raise ValueError("動画が見つからないか未対応の形式です: " + str(path))
     if path.stat().st_size < 1:
         raise ValueError("動画が空です")
-    if path.name.startswith("YOLO判定_") or path.name.lower().startswith("yolo_annotated"):
+    if path.name.startswith("YOLO判定_") or path.name.lower().startswith(("yolo_annotated","nikko_yolo_","nikko_recall_")):
         raise ValueError("判定結果を重ねた動画ではなく、元の撮影映像を選んでください")
     return path
 
@@ -125,11 +125,17 @@ def count_frame(vehicles, blockers):
 
 
 def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
-                 mode="compact", tracker=""):
+                 mode="compact", tracker="", held=(), roi=None):
     from camera_display import render
+    if roi:
+        h,w=frame.shape[:2]
+        frame=frame.copy()
+        points=[(int(x*w),int(y*h)) for x,y in roi]
+        for a,b in zip(points,points[1:]+points[:1]):
+            cv2.line(frame,a,b,(255,220,0),2,cv2.LINE_AA)
     return render(frame,{}, {},vehicles,blockers,title="RECORDED VIDEO / NOT LIVE",
                   subtitle=f"TIME {frame_seconds:.1f}s | LOOP {cycle} | NO ZONES | {Path(tracker).stem.upper()}",
-                  mode=mode,cv2=cv2)
+                  mode=mode,cv2=cv2,held_vehicles=held)
 
 
 def run(args):
@@ -144,6 +150,9 @@ def run(args):
     except ImportError as exc:
         raise RuntimeError("YOLO/OpenCVが必要です。研究用venvのrequirements.txtを確認してください") from exc
 
+    high_recall=getattr(args,"high_recall",False)
+    if high_recall and not args.segmentation_tracking:
+        raise ValueError("high-recall requires segmentation tracking")
     source = validate_source(args.video)
     settings = (read_segmentation_preview_settings(
         args.config, args.segmentation_model, args.segmentation_quality,
@@ -168,12 +177,34 @@ def run(args):
     processed = 0
     output = None
     writer = None
+    recall_log = None
     try:
         vehicle = YOLO(settings["model"])
         if args.segmentation_tracking and vehicle.task != "segment":
             raise ValueError("選択した重みは輪郭モデルではありません。task=segmentの.ptを選んでください")
         extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
-        stable_ids = StableIdMatcher(max_missing=12.0) if args.segmentation_tracking else None
+        stable_ids = StableIdMatcher(max_missing=12.0, min_new_confidence=.40 if high_recall else .50) if args.segmentation_tracking else None
+        roi=None
+        supplemental=None
+        continuity=None
+        if high_recall:
+            from recall_tracking import choose_roi, roi_crop, secondary_records, merge_records, ContinuityDisplay, RecallLog, in_roi
+            if not getattr(args,"full_frame",False):
+                if args.no_window:
+                    raise ValueError("--high-recall --no-window requires --full-frame")
+                ok,first=capture.read()
+                if not ok:
+                    raise ValueError("Cannot read first frame for ROI")
+                roi=choose_roi(first,cv2)
+                capture.set(cv2.CAP_PROP_POS_FRAMES,0)
+            supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
+            if supplemental.task not in ("detect","segment"):
+                raise ValueError("Supplemental model must be detect or segment")
+            continuity=ContinuityDisplay()
+            folder=Path(args.output).expanduser().resolve()
+            folder.mkdir(parents=True,exist_ok=True)
+            recall_log=RecallLog(folder/("nikko_recall_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
+            print("【高検出率実験】追加学習モデル＋補助YOLO / ROI / 全フレーム / HELDは予測表示のみ")
         mask_found = 0
         if settings["obstacle_model_unavailable"]:
             print("【注意】障害物モデルの重みが見つかりません。対応する検出のみ表示します。")
@@ -211,7 +242,7 @@ def run(args):
         while True:
             if not pause:
                 # 保存用動画では全フレームを判定して、動画の再生時間を保つ。
-                if not args.save_video and not args.all_frames:
+                if not high_recall and not args.save_video and not args.all_frames:
                     wanted = int((time.monotonic() - start_clock) * fps)
                     if wanted > frame_count + 1 and (total <= 0 or wanted < total):
                         capture.set(cv2.CAP_PROP_POS_FRAMES, wanted)
@@ -229,12 +260,16 @@ def run(args):
                     vehicle = YOLO(settings["model"])
                     extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
                     if args.segmentation_tracking:
-                        stable_ids = StableIdMatcher(max_missing=12.0)
+                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50)
+                    if high_recall:
+                        supplemental=YOLO(args.supplement_model)
+                        continuity=ContinuityDisplay()
                     frame_count = 0
                     start_clock = time.monotonic()
                     continue
                 frame_count += 1
                 observed_at = (frame_count - 1) / fps
+                held=[]
                 if args.segmentation_tracking:
                     adjusted, _, _ = inference_frame(
                         frame, mode=settings["night_vision_mode"])
@@ -244,12 +279,21 @@ def run(args):
                         confidence=min(.10, settings["confidence"]))[0]
                     vehicles = tracked_segment_detections(
                         result, frame.shape, VEHICLE_NAMES, CLASS_ALIASES)
+                    if high_recall:
+                        cropped,offset=roi_crop(adjusted,roi)
+                        supplement=supplemental.track(cropped,persist=True,tracker=settings["tracker"],
+                            imgsz=args.supplement_imgsz,conf=.15,iou=.65,max_det=300,verbose=False)[0]
+                        vehicles=merge_records(vehicles,secondary_records(supplement,frame.shape,offset))
                     # StableIdMatcher returns NEW detection records with their
                     # verified IDs; it does not mutate the originals.
                     vehicles = stabilize_vehicle_ids(
                         stable_ids, vehicles, observed_at, frame)
                     blockers = detector_boxes(
                         result, frame.shape[1], frame.shape[0], BLOCKING_NAMES)
+                    if high_recall:
+                        held=continuity.update(vehicles,observed_at,roi)
+                        vehicles=[d for d in vehicles if in_roi(d["point"],roi)]
+                        recall_log.write(cycle,frame_count,observed_at,vehicles,held)
                     mask_found += sum(
                         bool(d.get("segmentation_contour")) for d in vehicles)
                 else:
@@ -266,7 +310,7 @@ def run(args):
                 view_frame = (draw_vehicle_contours(frame, vehicles, compact=True)
                               if args.segmentation_tracking and display_mode != "clean" else frame)
                 last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2,
-                                    mode=display_mode, tracker=settings["tracker"])
+                                    mode=display_mode, tracker=settings["tracker"], held=held, roi=roi)
                 processed += 1
                 if output is not None:
                     if writer is None:
@@ -305,7 +349,10 @@ def run(args):
                     vehicle = YOLO(settings["model"])
                     extra = YOLO(settings["obstacle_model"]) if settings["obstacle_model"] else None
                     if args.segmentation_tracking:
-                        stable_ids = StableIdMatcher(max_missing=12.0)
+                        stable_ids = StableIdMatcher(max_missing=12.0,min_new_confidence=.40 if high_recall else .50)
+                    if high_recall:
+                        supplemental=YOLO(args.supplement_model)
+                        continuity=ContinuityDisplay()
                     frame_count = 0
                     cycle += 1
                     start_clock = time.monotonic()
@@ -317,6 +364,8 @@ def run(args):
         capture.release()
         if writer is not None:
             writer.release()
+        if recall_log is not None:
+            recall_log.close()
         if not args.no_window:
             cv2.destroyAllWindows()
 
@@ -354,10 +403,18 @@ def main(argv=None):
     parser.add_argument("--save-video", action="store_true", help="検出矩形を重ねたMP4を保存")
     parser.add_argument("--all-frames", action="store_true", help="間引かずに全フレーム解析")
     parser.add_argument("--loop", action="store_true", help="停止まで同じ元動画を繰り返す")
+    parser.add_argument("--high-recall",action="store_true",help="secondary detector and ROI continuity experiment")
+    parser.add_argument("--full-frame",action="store_true",help="use entire frame instead of interactive ROI")
+    parser.add_argument("--supplement-model",default="yolo11m.pt")
+    parser.add_argument("--supplement-imgsz",type=int,default=1600)
     parser.add_argument("--display-mode", choices=("compact","detail","clean"), default="compact")
     parser.add_argument("--no-window", action="store_true", help="GUI不要の場合")
     parser.add_argument("--max-frames", type=int, default=0, help="先頭から試す解析フレーム数")
     args = parser.parse_args(argv)
+    if args.high_recall:
+        args.all_frames=True
+        if not 640<=args.supplement_imgsz<=1920:
+            parser.error("--supplement-imgsz must be 640..1920")
     if args.segmentation_tracking and not args.segmentation_model:
         parser.error("車両輪郭モデル（--segmentation-model）を指定してください")
     if args.max_frames < 0:

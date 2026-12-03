@@ -74,3 +74,6 @@ OpenCV標準フォントのため英語ラベルを使用。検出・追跡・�
 HH:MM:SS（24時間以上も累積時間）。ライブは既存の駐車確定処理と同じ候補開始時刻を単調時計で保持し、開始不明なら確認時点からの観測時間を ~ 付きで表示する。録画は停止確定からの映像内経過秒を ~ 付きで表示する。出庫中は表示しない。録画の一時停止・周回初期化は映像時計に従う。区画なしプレビューは駐車を判定しないため時間なし。
 車両ラベルと時間を一体化し既存の衝突回避を適用。下部の PARK TIME 列は駐車中を優先し、3件ずつ4秒間隔でページを切り替える。収まらないラベルは省略する。~ は実際の駐車開始を特定できない観測時間。HELD は推定中。推論停止中は表示も停止する。
 Supabase の parking_vehicle_sessions に parked_at / left_space_at / last_seen_at が既にあるため、新規列・毎秒送信・既存レコード更新は不要。表示処理のみ追加。
+
+## 日光・高検出率実験（2026-12-03）
+元動画を使用（nikko_yolo_segments等の処理済み動画は禁止）。専用cmd「道の駅日光_高検出率TrackTrack.cmd」または start_nikko_segmentation.ps1 -Tracker TrackTrack -Quality Maximum -HighRecall -AllFrames -SaveVideo。追加学習済みsegは1280px、補助の汎用YOLO11m検出モデルは1600pxのROI外接矩形で別のTrackTrackを実行し、重複候補をIoUで1対1統合する。初回は補助重みのダウンロードが必要な場合がある。補助モデルIDは負の名前空間を使用、最終表示はStableIdMatcher。補助モデルの変更は -SupplementModel、解像度は -SupplementImgsz。ROIは画面をクリックして外周を指定（Enter決定、R取消、Q中止）、全画面は -FullFrame。底辺中心で範囲判定。追跡一時欠落は最大1.2秒、直前低速なら最大4秒だけHELDとして最後の位置を表示し、検出数から除外する。ID交換・誤検出・全車追跡の保証なし。追加CSVにはフレームごとのID、検出ソース、観測/補完状態を記録。既存方式はオプションなしで維持。満空判定・Supabase送信なし。GPU負荷増加に注意。

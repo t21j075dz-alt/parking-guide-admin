@@ -81,8 +81,9 @@ class Remembered:
 class StableIdMatcher:
     """全検出に対し1対1で割り当てる。重複・入れ替わりを抑制。"""
 
-    def __init__(self, max_missing=12.0):
+    def __init__(self, max_missing=12.0, min_new_confidence=.50):
         self.max_missing = float(max_missing)
+        self.min_new_confidence = float(min_new_confidence)
         self.next_id = 1
         self.last = {}
         self.raw_to_stable = {}
@@ -374,7 +375,7 @@ class StableIdMatcher:
                 # sufficient evidence. Already matched existing tracks
                 # may still survive temporary confidence dips.
                 confidence = record.get("confidence")
-                if confidence is not None and float(confidence) < .50:
+                if confidence is not None and float(confidence) < self.min_new_confidence:
                     record["raw_track_id"] = raw
                     record["id_reassociated"] = False
                     record["track_id"] = None

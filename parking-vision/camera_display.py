@@ -49,7 +49,7 @@ def group(name):
 
 def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=None,
            title="YOLO ANALYSIS",subtitle="",cuboids=(),mode="compact",cv2=None,
-           parking_timers=None,display_clock=0.):
+           parking_timers=None,display_clock=0.,held_vehicles=()):
     if cv2 is None:
         import cv2
     if mode not in ("compact","detail","clean"):
@@ -101,7 +101,7 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
             labels.append((2,name,(min(xs),min(ys),max(xs),max(ys)),color))
     cuboid_by_id={c["track_id"]:c for c in cuboids}
     seen=set()
-    for is_vehicle,items in ((True,vehicles),(False,obstacles)):
+    for is_vehicle,items in ((True,list(vehicles)+list(held_vehicles)),(False,obstacles)):
         for d in items:
             box=clip_box(d.get("display_bbox") or d.get("bbox"),w,h)
             if box is None:
@@ -112,6 +112,8 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
             uncertain=(is_vehicle and (d.get("monitored") is False or d.get("night_verified") is False)) or d.get("near_vehicle")
             if uncertain:
                 color=GRAY
+            if d.get("tracking_held"):
+                color=HELD
             c=cuboid_by_id.get(ident) if is_vehicle and ident is not None else None
             if c is not None:
                 seen.add(ident)
@@ -129,14 +131,14 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
             confidence=f"{float(conf):.0%}" if conf is not None else "-"
             zone=d.get("demo_zone") or d.get("zone_candidate") or d.get("zone_smoothed") or "-"
             phase=str(phases.get(ident,"-")).upper()
-            note=geometry or ("CHECK" if uncertain else "-")
+            note=geometry or ("HELD" if d.get("tracking_held") else "CHECK" if uncertain else "-")
             if uncertain and geometry:
                 note+="?"
             timer=parking_timers.get(ident) if is_vehicle and cat=="CAR" and not uncertain else None
             if timer:
                 phase="STOPPED" if demo_phases else "PARKED"
             if mode!="clean":
-                label=short+(" "+timer if timer else "")+(" "+geometry if geometry else "")+(" ?" if uncertain else "")
+                label=short+(" "+timer if timer else "")+(" "+geometry if geometry else "")+(" HELD" if d.get("tracking_held") else "")+(" ?" if uncertain else "")
                 if mode=="detail":
                     label+=" "+confidence
                 labels.append((0 if cat in ("PERSON","BIKE") else 1,label,box,color))
@@ -175,7 +177,7 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
     else:
         counts=Counter(group(d.get("name","")) for d in vehicles+obstacles)
         text(" | ".join(f"{k} {counts[k]}" for k in ("CAR","BIKE","PERSON","OBJECT")),8,h+56)
-    text(f"DETECTED {len(vehicles)+len(obstacles)} | 3D {len(cuboids)} | LABELS HIDDEN {omitted}",8,h+78,MUTED)
+    text(f"DETECTED {len(vehicles)+len(obstacles)} | HELD {len(held_vehicles)} | 3D {len(cuboids)} | LABELS HIDDEN {omitted}",8,h+78,MUTED)
     # Timed vehicles first; rotate pages of the fixed-height footer by source time.
     rows.sort(key=lambda row:(row[5]=="-",row[0]))
     pages=max(1,(len(rows)+2)//3)

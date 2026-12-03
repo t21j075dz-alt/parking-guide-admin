@@ -11,6 +11,11 @@ param(
   [string]$DisplayMode = "Compact",
   [switch]$Loop,
   [switch]$SaveVideo,
+  [switch]$HighRecall,
+  [switch]$FullFrame,
+  [string]$SupplementModel = "yolo11m.pt",
+  [ValidateRange(640,1920)]
+  [int]$SupplementImgsz = 1600,
   [switch]$AllFrames
 )
 $ErrorActionPreference = "Stop"
@@ -132,6 +137,8 @@ $flags=@(
 if ($Loop) { $flags += "--loop" }
 if ($SaveVideo) { $flags += "--save-video" }
 if ($AllFrames) { $flags += "--all-frames" }
+if ($HighRecall) { $flags += @("--high-recall","--supplement-model",$SupplementModel,"--supplement-imgsz",$SupplementImgsz) }
+if ($FullFrame) { $flags += "--full-frame" }
 & $python @flags
 if ($LASTEXITCODE -ne 0) { throw "車両輪郭プレビューの実行に失敗しました。" }
 Write-Host "【完了】モデルと検出した輪郭を確認してください。"
