@@ -56,9 +56,9 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
         raise ValueError("unknown display mode")
     h,w=frame.shape[:2]
     view=cv2.copyMakeBorder(frame.copy(),0,FOOTER,0,0,cv2.BORDER_CONSTANT,value=BG)
-    font=cv2.FONT_HERSHEY_SIMPLEX
+    from japanese_display import OverlayText
+    painter=OverlayText(cv2,frame,w)
     aa=cv2.LINE_AA
-    scale=.43 if w<900 else .52
     phases=phases or {}
     demo_phases=demo_phases or {}
     parking_timers=parking_timers or {}
@@ -66,17 +66,17 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
     labels=[]
     rows=[]
     omitted=0
-    def text(s,x,y,color=WHITE,max_width=None):
-        s=str(s)
+    def text(s,x,y,color=WHITE,max_width=None,translated=False):
+        s=str(s) if translated else painter.translate(s)
         limit=w-x-5 if max_width is None else max_width
         if limit<=0:
             return
-        if cv2.getTextSize(s,font,scale,1)[0][0]>limit:
-            while s and cv2.getTextSize(s+"...",font,scale,1)[0][0]>limit:
+        if painter.measure(s)[0]>limit:
+            while s and painter.measure(s+"...",)[0]>limit:
                 s=s[:-1]
             s=s+"..." if s else ""
         if s:
-            cv2.putText(view,s,(int(x),int(y)),font,scale,color,1,aa)
+            painter.draw(view,s,x,y,color)
     def bracket(box,color):
         x1,y1,x2,y2=box
         dx=max(1,min(16,(x2-x1)//3))
@@ -154,7 +154,8 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
             labels.append((1,f"V{ident}"+(" "+timer if timer else "")+" HELD",box,HELD))
         rows.append((f"V{ident}","CAR","-","-","HELD",timer or "-","HELD",HELD))
     for priority,label,anchor,color in sorted(labels,key=lambda t:(t[0],t[2][1],t[2][0],t[1])):
-        (tw,th),baseline=cv2.getTextSize(label,font,scale,1)
+        label=painter.translate(label)
+        tw,th,baseline=painter.measure(label)
         rect=place_label(anchor,(tw+12,th+baseline+8),(w,h),used)
         if rect is None:
             omitted+=1
@@ -163,7 +164,7 @@ def render(frame,zones,statuses,vehicles,obstacles,*,phases=None,demo_phases=Non
         x,y,r,b=rect
         cv2.rectangle(view,(x,y),(r-1,b-1),BG,-1,aa)
         cv2.rectangle(view,(x,y),(r-1,b-1),color,1,aa)
-        text(label,x+5,y+th+4,max_width=r-x-8)
+        text(label,x+5,y+th+4,max_width=r-x-8,translated=True)
     text(title,8,h+17)
     text(subtitle,8,h+34,MUTED)
     if zones:

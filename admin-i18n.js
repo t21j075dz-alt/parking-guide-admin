@@ -324,7 +324,8 @@ EV充電|EV charging
   function setLanguage(lang){
     document.documentElement.lang=lang==='en'?'en':'ja';
     try{localStorage.setItem('parkingAdminLanguage',document.documentElement.lang);}catch{}
-    document.getElementById('language-button').textContent=english()?'日本語':'EN';
+    document.getElementById('language-button').textContent=english()?'日本語':'英語';
+    document.getElementById('language-button').setAttribute('aria-label',english()?'Switch to Japanese':'英語表示に切り替える');
     render();apply();
   }
   document.addEventListener('DOMContentLoaded',()=>{

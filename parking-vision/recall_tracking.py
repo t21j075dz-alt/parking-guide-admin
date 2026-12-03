@@ -29,12 +29,15 @@ def in_roi(point,roi):
             inside=not inside
     return inside
 
-def choose_roi(frame,cv2,*,title="Parking ROI: click corners | ENTER confirm | R clear | Q cancel"):
+def choose_roi(frame,cv2,*,title="Parking ROI",instruction="駐車場の外周をクリック｜Enter：確定　R：やり直し　Q：中止"):
     """Click polygon vertices; Enter confirms, R clears, Q cancels."""
     h,w=frame.shape[:2]
     scale=min(1.,1280/w,760/h)
     sw,sh=max(1,round(w*scale)),max(1,round(h*scale))
     image=cv2.resize(frame,(sw,sh))
+    from japanese_display import OverlayText
+    painter=OverlayText(cv2,image,sw)
+    print("【範囲設定】"+instruction)
     pts=[]
     cv2.namedWindow(title,cv2.WINDOW_AUTOSIZE)
     def click(event,x,y,flags,param):
@@ -50,6 +53,11 @@ def choose_roi(frame,cv2,*,title="Parking ROI: click corners | ENTER confirm | R
                     cv2.line(view,pts[i-1],point,(255,220,0),2)
             if len(pts)>=3:
                 cv2.line(view,pts[-1],pts[0],(255,220,0),1)
+            view=cv2.copyMakeBorder(view,0,36,0,0,cv2.BORDER_CONSTANT,value=(24,29,38))
+            message=instruction if painter.font is not None else "Click corners | ENTER confirm | R clear | Q cancel"
+            while message and painter.measure(message)[0]>sw-16:
+                message=message[:-1]
+            painter.draw(view,message,8,sh+24,(245,245,245))
             cv2.imshow(title,view)
             key=cv2.waitKey(40)&255
             if key in (13,10) and len(pts)>=3:

@@ -671,7 +671,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     stamp=datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
     title=("RECORDED VIDEO / NOT LIVE" if video_seconds is not None else "YOLO ANALYSIS AT "+stamp)
     subtitle=(f"TIME {video_seconds:.1f}s | " if video_seconds is not None else "")
-    subtitle+=("SEG TRACK / DRY RUN" if segmentation_tracking else "MASK PREVIEW" if segmentation_preview else "DETECTION")
+    subtitle+=("SEG TRACK" if segmentation_tracking else "MASK PREVIEW" if segmentation_preview else "DETECTION")
     if tracker:
         subtitle+=" | "+Path(str(tracker)).stem.upper()
     return render(frame,zones,statuses,vehicle_detections,obstacles,phases=phases,

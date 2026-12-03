@@ -224,7 +224,7 @@ def run(args):
                 ok,first=capture.read()
                 if not ok:
                     raise ValueError("Cannot read frame for covered ROI")
-                covered_roi=choose_roi(first,cv2,title="Covered garage: select roof and visible vehicle area | ENTER confirm | R clear")
+                covered_roi=choose_roi(first,cv2,title="Covered garage ROI",instruction="屋根付き区画と見える車体を囲む｜Enter：確定　R：やり直し　Q：中止")
                 capture.set(cv2.CAP_PROP_POS_FRAMES,0)
                 covered_tracker=CoveredObservation(covered_roi)
             supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
@@ -240,7 +240,7 @@ def run(args):
             recall_log=RecallLog(folder/("nikko_recall_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
             if covered:
                 covered_log=CoveredLog(folder/("nikko_covered_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
-            print("【高検出率実験】追加学習モデル＋補助YOLO / ROI / 全フレーム / HELDは予測表示のみ")
+            print("【高検出率実験】追加学習モデル＋補助YOLO / ROI / 全フレーム / 補完表示は推定のみ")
         mask_found = 0
         if settings["obstacle_model_unavailable"]:
             print("【注意】障害物モデルの重みが見つかりません。対応する検出のみ表示します。")
