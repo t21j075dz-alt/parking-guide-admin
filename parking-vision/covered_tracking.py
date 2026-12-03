@@ -14,11 +14,34 @@ def target_crop(frame,polygon):
     y2=min(h,math.ceil((max(y for x,y in polygon)+.06)*h))
     return frame[y1:y2,x1:x2],(x1,y1)
 
+def covered_match(record,polygon,shape):
+    if in_roi(record["point"],polygon):
+        return True
+    if shape is None:
+        return False
+    h,w=shape[:2]
+    x1,y1,x2,y2=record["bbox"]
+    # A clipped vehicle may have its nominal bottom-center outside the
+    # selected polygon. Require majority of sampled visible box area.
+    hits=sum(in_roi(((x1+(x2-x1)*a)/w,(y1+(y2-y1)*b)/h),polygon)
+             for a in (.2,.5,.8) for b in (.2,.5,.8))
+    return hits>=5
+
 def covered_candidates(model,frame,polygon,imgsz=960):
+    import cv2
     crop,offset=target_crop(frame,polygon)
-    result=model.predict(crop,imgsz=imgsz,conf=.25,iou=.65,max_det=100,verbose=False)[0]
-    return [dict(d,track_id=None) for d in secondary_records(result,frame.shape,offset)
-            if d["name"] in FOUR and in_roi(d["point"],polygon)]
+    h,w=frame.shape[:2]
+    ch,cw=crop.shape[:2]
+    # Add neutral context at the image border; never mirror a vehicle.
+    pad=max(16,round(.12*min(ch,cw)))
+    left=pad if offset[0]==0 else 0
+    top=pad if offset[1]==0 else 0
+    right=pad if offset[0]+cw>=w else 0
+    bottom=pad if offset[1]+ch>=h else 0
+    padded=cv2.copyMakeBorder(crop,top,bottom,left,right,cv2.BORDER_CONSTANT,value=(114,114,114))
+    result=model.predict(padded,imgsz=imgsz,conf=.15,iou=.65,max_det=100,verbose=False)[0]
+    return [dict(d,track_id=None) for d in secondary_records(result,frame.shape,(offset[0]-left,offset[1]-top))
+            if d["name"] in FOUR and covered_match(d,polygon,frame.shape)]
 
 def merge_covered(observations,candidates):
     result=append_tiles(observations,candidates)
@@ -33,22 +56,25 @@ class CoveredObservation:
     not a verified entry or parking event. Seeing another ID never clears it.
     An observed same-ID outside the polygon removes that hypothesis.
     """
-    def __init__(self,polygon):
+    def __init__(self,polygon,frame_shape=None):
         self.polygon=polygon
+        self.frame_shape=frame_shape
         self.pending={}
         self.confirmed={}
         self.max_memory=120.
     def update(self,observations,now):
         visible=set()
+        candidate=False
         for d in observations:
             tid=d.get("track_id")
-            if tid is None or d.get("name") not in FOUR or d.get("tracking_held"):
+            if d.get("name") not in FOUR or d.get("tracking_held"):
                 continue
-            if not in_roi(d["point"],self.polygon):
+            if not covered_match(d,self.polygon,self.frame_shape):
                 self.pending.pop(tid,None)
                 self.confirmed.pop(tid,None)
                 continue
-            if float(d.get("confidence") or 0)<.40:
+            if tid is None or float(d.get("confidence") or 0)<.40:
+                candidate=candidate or float(d.get("confidence") or 0)>=.15
                 continue
             old=self.pending.get(tid)
             first=old[0] if old and 0<=now-old[1]<=.75 else now
@@ -64,7 +90,7 @@ class CoveredObservation:
                 del self.confirmed[tid]
         hidden=set(self.confirmed)-visible
         # The camera cannot establish vacancy or capacity beneath the roof.
-        state="VISIBLE" if visible else "POSSIBLE HIDDEN" if hidden else "UNKNOWN"
+        state="VISIBLE" if visible else "POSSIBLE HIDDEN" if hidden else "PARTIAL CANDIDATE" if candidate else "UNKNOWN"
         return state, sorted(visible), sorted(hidden)
 
 class CoveredLog:

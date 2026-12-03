@@ -154,7 +154,7 @@ def run(args):
         from ultralytics import YOLO
         from monitor import infer_frame, detector_boxes, VEHICLE_NAMES, BLOCKING_NAMES, CLASS_ALIASES
         from segmentation_quality import infer_segments
-        from vehicle_segmentation import tracked_segment_detections, draw_vehicle_contours
+        from vehicle_segmentation import tracked_segment_detections
         from stable_ids import StableIdMatcher
         from night_vision import inference_frame
     except ImportError as exc:
@@ -209,24 +209,36 @@ def run(args):
         covered_tracker=None
         if high_recall:
             from recall_tracking import choose_roi, roi_crop, secondary_records, merge_records, ContinuityDisplay, RecallLog, in_roi
+            from recall_roi import load_roi, save_roi
+            folder=Path(args.output).expanduser().resolve()
+            folder.mkdir(parents=True,exist_ok=True)
+            roi_file=Path(args.roi_file).expanduser().resolve() if getattr(args,"roi_file","") else folder/(source.stem+"_roi.json")
+            ok,first=capture.read()
+            if not ok:
+                raise ValueError("監視範囲設定用の映像を読み込めません")
+            capture.set(cv2.CAP_PROP_POS_FRAMES,0)
+            saved=None if getattr(args,"redraw_roi",False) else load_roi(roi_file,source,first.shape)
             if not getattr(args,"full_frame",False):
-                if args.no_window:
-                    raise ValueError("--high-recall --no-window requires --full-frame")
-                ok,first=capture.read()
-                if not ok:
-                    raise ValueError("Cannot read first frame for ROI")
-                roi=choose_roi(first,cv2)
-                capture.set(cv2.CAP_PROP_POS_FRAMES,0)
+                roi=saved.get("parking") if saved else None
+                if not roi:
+                    if args.no_window:
+                        raise ValueError("監視範囲の設定には画面または保存済みROIが必要です")
+                    roi=choose_roi(first,cv2)
             if covered:
-                from covered_tracking import covered_candidates, merge_covered, CoveredObservation, CoveredLog
-                if args.no_window:
-                    raise ValueError("covered garage selection requires a window")
-                ok,first=capture.read()
-                if not ok:
-                    raise ValueError("Cannot read frame for covered ROI")
-                covered_roi=choose_roi(first,cv2,title="Covered garage ROI",instruction="屋根付き区画と見える車体を囲む｜Enter：確定　R：やり直し　Q：中止")
-                capture.set(cv2.CAP_PROP_POS_FRAMES,0)
-                covered_tracker=CoveredObservation(covered_roi)
+                from covered_tracking import covered_candidates, merge_covered, CoveredObservation, CoveredLog, covered_match
+                covered_roi=saved.get("covered") if saved else None
+                if not covered_roi:
+                    if args.no_window:
+                        raise ValueError("屋根付き区画の範囲設定には画面または保存済みROIが必要です")
+                    covered_roi=choose_roi(first,cv2,title="Covered garage ROI",instruction="屋根と下端の露出車体を囲む｜Enter：確定　R：やり直し　Q：中止")
+                covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
+            if roi is not None:
+                save_roi(roi_file,source,first.shape,roi,covered_roi or (saved or {}).get("covered"))
+                print(f"【監視範囲保存】{roi_file}")
+            elif covered:
+                save_roi(roi_file,source,first.shape,(saved or {}).get("parking"),covered_roi)
+            if saved:
+                print(f"【監視範囲】保存済み設定を使用: {roi_file}")
             supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
             if supplemental.task not in ("detect","segment"):
                 raise ValueError("Supplemental model must be detect or segment")
@@ -301,7 +313,7 @@ def run(args):
                         supplemental=YOLO(args.supplement_model)
                         continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
                         if covered:
-                            covered_tracker=CoveredObservation(covered_roi)
+                            covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
                     frame_count = 0
                     start_clock = time.monotonic()
                     continue
@@ -330,12 +342,12 @@ def run(args):
                             for observation in vehicles:
                                 if observation.get("track_id") is None and observation.get("detection_source")=="supplement":
                                     observation["recall_seed"]=True
-                            interval=max(1,round(fps*.5))
+                            interval=getattr(args,"tile_every",1)
                             if (frame_count-1)%interval==0:
                                 tiles=detect_tiles(tile_model,adjusted,roi,imgsz=args.tile_imgsz)
                                 vehicles=append_tiles(vehicles,[d for d in tiles if d["name"]!="person"])
                                 extra_people=append_tiles(extra_people,[d for d in tiles if d["name"]=="person"])
-                    if covered and (frame_count-1)%max(1,round(fps*.2))==0:
+                    if covered and (frame_count-1)%getattr(args,"tile_every",1)==0:
                         vehicles=merge_covered(vehicles,covered_candidates(tile_model,adjusted,covered_roi,args.tile_imgsz))
                     # StableIdMatcher returns NEW detection records with their
                     # verified IDs; it does not mutate the originals.
@@ -353,7 +365,7 @@ def run(args):
                             covered_log.write(cycle,frame_count,observed_at,covered_status)
                         held=continuity.update(vehicles,observed_at,roi,extra_roi=covered_roi)
                         vehicles=[d for d in vehicles if in_roi(d["point"],roi) or
-                                  (covered_roi and in_roi(d["point"],covered_roi))]
+                                  (covered_roi and covered_match(d,covered_roi,frame.shape))]
                         recall_log.write(cycle,frame_count,observed_at,vehicles,held)
                     mask_found += sum(
                         bool(d.get("segmentation_contour")) for d in vehicles)
@@ -368,8 +380,8 @@ def run(args):
                 for key, count in counts.items():
                     per_frame_peaks[key] = max(per_frame_peaks[key], count)
                 display_mode = getattr(args, "display_mode", "compact")
-                view_frame = (draw_vehicle_contours(frame, vehicles, compact=True)
-                              if args.segmentation_tracking and display_mode != "clean" else frame)
+                # Contours remain in the detection records; never paint the yellow outline.
+                view_frame = frame
                 last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2,
                                     mode=display_mode, tracker=settings["tracker"], held=held, roi=roi,
                                     covered_roi=covered_roi, covered_status=covered_status)
@@ -416,7 +428,7 @@ def run(args):
                         supplemental=YOLO(args.supplement_model)
                         continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
                         if covered:
-                            covered_tracker=CoveredObservation(covered_roi)
+                            covered_tracker=CoveredObservation(covered_roi,frame_shape=first.shape)
                     frame_count = 0
                     cycle += 1
                     start_clock = time.monotonic()
@@ -472,6 +484,9 @@ def main(argv=None):
     parser.add_argument("--covered-garage",action="store_true",help="separate covered parking ROI and local crop")
     parser.add_argument("--precision",action="store_true",help="sliced detection and confirmed stationary hold")
     parser.add_argument("--tile-imgsz",type=int,default=960)
+    parser.add_argument("--tile-every",type=int,default=1,help="tile inference every N source frames")
+    parser.add_argument("--roi-file",default="",help="saved ROI JSON path")
+    parser.add_argument("--redraw-roi",action="store_true",help="reselect the saved ROI")
     parser.add_argument("--high-recall",action="store_true",help="secondary detector and ROI continuity experiment")
     parser.add_argument("--full-frame",action="store_true",help="use entire frame instead of interactive ROI")
     parser.add_argument("--supplement-model",default="yolo11m.pt")
@@ -482,6 +497,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.precision and not args.high_recall:
         parser.error("--precision requires --high-recall")
+    if not 1<=args.tile_every<=60:
+        parser.error("--tile-every must be 1..60")
     if not 640<=args.tile_imgsz<=1920:
         parser.error("--tile-imgsz must be 640..1920")
     if args.high_recall:

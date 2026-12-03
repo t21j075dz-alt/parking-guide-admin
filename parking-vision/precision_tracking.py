@@ -20,8 +20,11 @@ def append_tiles(base,tiles):
     for candidate in sorted(tiles,key=lambda x:x["confidence"],reverse=True):
         # Prefer existing tracked observations and preserve trained masks.
         # Do not fuse two nearby cars merely by center distance.
-        if any(same_group(candidate["name"],old["name"]) and
-               iou(candidate["bbox"],old["bbox"])>=.50 for old in out):
+        matches=[old for old in out if same_group(candidate["name"],old["name"]) and
+                 iou(candidate["bbox"],old["bbox"])>=.50]
+        if matches:
+            if len(matches)==1 and matches[0].get("track_id") is None and float(candidate["confidence"])>=.55:
+                matches[0]["recall_seed"]=True
             continue
         out.append(dict(candidate, detection_source="tile", recall_seed=True))
     return out

@@ -16,6 +16,10 @@ param(
   [switch]$CoveredGarage,
   [ValidateRange(640,1920)]
   [int]$TileImgsz = 960,
+  [ValidateRange(1,60)]
+  [int]$TileEvery = 1,
+  [string]$RoiFile = "",
+  [switch]$RedrawRoi,
   [switch]$FullFrame,
   [string]$SupplementModel = "yolo11m.pt",
   [ValidateRange(640,1920)]
@@ -144,12 +148,14 @@ if ($AllFrames) { $flags += "--all-frames" }
 if ($HighRecall) { $flags += @("--high-recall","--supplement-model",$SupplementModel,"--supplement-imgsz",$SupplementImgsz) }
 if ($Precision) {
   if (-not $HighRecall) { throw "-Precision requires -HighRecall" }
-  $flags += @("--precision","--tile-imgsz",$TileImgsz)
+  $flags += @("--precision","--tile-imgsz",$TileImgsz,"--tile-every",$TileEvery)
 }
 if ($CoveredGarage) {
   if (-not $Precision) { throw "-CoveredGarage requires -Precision" }
   $flags += "--covered-garage"
 }
+if ($RoiFile) { $flags += @("--roi-file",$RoiFile) }
+if ($RedrawRoi) { $flags += "--redraw-roi" }
 if ($FullFrame) { $flags += "--full-frame" }
 & $python @flags
 if ($LASTEXITCODE -ne 0) { throw "車両輪郭プレビューの実行に失敗しました。" }

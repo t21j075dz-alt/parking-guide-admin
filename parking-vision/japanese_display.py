@@ -20,6 +20,7 @@ TERMS = {
     "DETECTION": "検出",
     "NO ZONES": "区画設定なし",
     "POSSIBLE HIDDEN": "遮蔽の可能性",
+    "PARTIAL CANDIDATE": "車体候補・未確定",
     "COVERED:": "屋根付き：",
     "VISIBLE": "車両確認",
     "UNKNOWN": "未確認",

@@ -1147,9 +1147,8 @@ def main():
             )
             if segmentation_diagnostic_recorder is not None:
                 segmentation_diagnostic_recorder.write(vehicles, track_now)
-            annotated_frame = (draw_vehicle_contours(frame, vehicles, compact=True)
-                               if segmentation_model is not None and cuboid_tracker is None
-                               and args.display_mode != "clean" else frame)
+            # Segmentation contours are retained for inference, not painted.
+            annotated_frame = frame
             if cuboid_tracker is not None and args.display_mode != "clean":
                 annotated_frame = draw_cuboids(annotated_frame, cuboid_items, labels=False)
             annotated = overlay(
