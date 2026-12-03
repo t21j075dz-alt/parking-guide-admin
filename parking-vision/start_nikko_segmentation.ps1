@@ -13,6 +13,7 @@ param(
   [switch]$SaveVideo,
   [switch]$HighRecall,
   [switch]$Precision,
+  [switch]$CoveredGarage,
   [ValidateRange(640,1920)]
   [int]$TileImgsz = 960,
   [switch]$FullFrame,
@@ -144,6 +145,10 @@ if ($HighRecall) { $flags += @("--high-recall","--supplement-model",$SupplementM
 if ($Precision) {
   if (-not $HighRecall) { throw "-Precision requires -HighRecall" }
   $flags += @("--precision","--tile-imgsz",$TileImgsz)
+}
+if ($CoveredGarage) {
+  if (-not $Precision) { throw "-CoveredGarage requires -Precision" }
+  $flags += "--covered-garage"
 }
 if ($FullFrame) { $flags += "--full-frame" }
 & $python @flags

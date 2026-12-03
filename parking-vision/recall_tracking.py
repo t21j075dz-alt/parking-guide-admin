@@ -29,14 +29,13 @@ def in_roi(point,roi):
             inside=not inside
     return inside
 
-def choose_roi(frame,cv2):
+def choose_roi(frame,cv2,*,title="Parking ROI: click corners | ENTER confirm | R clear | Q cancel"):
     """Click polygon vertices; Enter confirms, R clears, Q cancels."""
     h,w=frame.shape[:2]
     scale=min(1.,1280/w,760/h)
     sw,sh=max(1,round(w*scale)),max(1,round(h*scale))
     image=cv2.resize(frame,(sw,sh))
     pts=[]
-    title="Parking ROI: click corners | ENTER confirm | R clear | Q cancel"
     cv2.namedWindow(title,cv2.WINDOW_AUTOSIZE)
     def click(event,x,y,flags,param):
         if event==cv2.EVENT_LBUTTONDOWN and 0<=x<sw and 0<=y<sh:
@@ -129,14 +128,14 @@ class ContinuityDisplay:
         self.anchors={}
         self.parked_hold=float(parked_hold)
         self.lock_seconds=float(lock_seconds)
-    def update(self,observations,now,roi):
+    def update(self,observations,now,roi,extra_roi=None):
         seen=set()
         for d in observations:
             tid=d.get("track_id")
             if tid is None:
                 continue
             seen.add(tid)
-            if not in_roi(d["point"],roi):
+            if not in_roi(d["point"],roi) and not (extra_roi and in_roi(d["point"],extra_roi)):
                 self.last.pop(tid,None)
                 self.anchors.pop(tid,None)
                 continue

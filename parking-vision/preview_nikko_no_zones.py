@@ -125,7 +125,7 @@ def count_frame(vehicles, blockers):
 
 
 def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
-                 mode="compact", tracker="", held=(), roi=None):
+                 mode="compact", tracker="", held=(), roi=None, covered_roi=None, covered_status=None):
     from camera_display import render
     if roi:
         h,w=frame.shape[:2]
@@ -133,9 +133,19 @@ def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2, *,
         points=[(int(x*w),int(y*h)) for x,y in roi]
         for a,b in zip(points,points[1:]+points[:1]):
             cv2.line(frame,a,b,(255,220,0),2,cv2.LINE_AA)
-    return render(frame,{}, {},vehicles,blockers,title="RECORDED VIDEO / NOT LIVE",
+    if covered_roi:
+        h,w=frame.shape[:2]
+        frame=frame.copy()
+        points=[(int(x*w),int(y*h)) for x,y in covered_roi]
+        for a,b in zip(points,points[1:]+points[:1]):
+            cv2.line(frame,a,b,(0,180,255),2,cv2.LINE_AA)
+    title="RECORDED VIDEO / NOT LIVE"
+    if covered_status is not None:
+        state,visible,hidden=covered_status
+        title+=f" | COVERED: {state} | SEEN {len(visible)} / POSSIBLE {len(hidden)}"
+    return render(frame,{}, {},vehicles,blockers,title=title,
                   subtitle=f"TIME {frame_seconds:.1f}s | LOOP {cycle} | NO ZONES | {Path(tracker).stem.upper()}",
-                  mode=mode,cv2=cv2,held_vehicles=held)
+                  mode=mode,cv2=cv2,held_vehicles=held,display_clock=frame_seconds)
 
 
 def run(args):
@@ -152,6 +162,9 @@ def run(args):
 
     high_recall=getattr(args,"high_recall",False)
     precision=getattr(args,"precision",False)
+    covered=getattr(args,"covered_garage",False)
+    if covered and not precision:
+        raise ValueError("--covered-garage requires --precision")
     if precision and not high_recall:
         raise ValueError("--precision requires --high-recall")
     if high_recall and not args.segmentation_tracking:
@@ -181,6 +194,7 @@ def run(args):
     output = None
     writer = None
     recall_log = None
+    covered_log = None
     try:
         vehicle = YOLO(settings["model"])
         if args.segmentation_tracking and vehicle.task != "segment":
@@ -191,6 +205,8 @@ def run(args):
         supplemental=None
         continuity=None
         tile_model=None
+        covered_roi=None
+        covered_tracker=None
         if high_recall:
             from recall_tracking import choose_roi, roi_crop, secondary_records, merge_records, ContinuityDisplay, RecallLog, in_roi
             if not getattr(args,"full_frame",False):
@@ -201,6 +217,16 @@ def run(args):
                     raise ValueError("Cannot read first frame for ROI")
                 roi=choose_roi(first,cv2)
                 capture.set(cv2.CAP_PROP_POS_FRAMES,0)
+            if covered:
+                from covered_tracking import covered_candidates, merge_covered, CoveredObservation, CoveredLog
+                if args.no_window:
+                    raise ValueError("covered garage selection requires a window")
+                ok,first=capture.read()
+                if not ok:
+                    raise ValueError("Cannot read frame for covered ROI")
+                covered_roi=choose_roi(first,cv2,title="Covered garage: select roof and visible vehicle area | ENTER confirm | R clear")
+                capture.set(cv2.CAP_PROP_POS_FRAMES,0)
+                covered_tracker=CoveredObservation(covered_roi)
             supplemental=YOLO(getattr(args,"supplement_model","yolo11m.pt"))
             if supplemental.task not in ("detect","segment"):
                 raise ValueError("Supplemental model must be detect or segment")
@@ -212,6 +238,8 @@ def run(args):
             folder=Path(args.output).expanduser().resolve()
             folder.mkdir(parents=True,exist_ok=True)
             recall_log=RecallLog(folder/("nikko_recall_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
+            if covered:
+                covered_log=CoveredLog(folder/("nikko_covered_"+datetime.now().strftime("%Y%m%d_%H%M%S_%f")+".csv"))
             print("【高検出率実験】追加学習モデル＋補助YOLO / ROI / 全フレーム / HELDは予測表示のみ")
         mask_found = 0
         if settings["obstacle_model_unavailable"]:
@@ -272,12 +300,15 @@ def run(args):
                     if high_recall:
                         supplemental=YOLO(args.supplement_model)
                         continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
+                        if covered:
+                            covered_tracker=CoveredObservation(covered_roi)
                     frame_count = 0
                     start_clock = time.monotonic()
                     continue
                 frame_count += 1
                 observed_at = (frame_count - 1) / fps
                 held=[]
+                covered_status=None
                 extra_people=[]
                 if args.segmentation_tracking:
                     adjusted, _, _ = inference_frame(
@@ -304,6 +335,8 @@ def run(args):
                                 tiles=detect_tiles(tile_model,adjusted,roi,imgsz=args.tile_imgsz)
                                 vehicles=append_tiles(vehicles,[d for d in tiles if d["name"]!="person"])
                                 extra_people=append_tiles(extra_people,[d for d in tiles if d["name"]=="person"])
+                    if covered and (frame_count-1)%max(1,round(fps*.2))==0:
+                        vehicles=merge_covered(vehicles,covered_candidates(tile_model,adjusted,covered_roi,args.tile_imgsz))
                     # StableIdMatcher returns NEW detection records with their
                     # verified IDs; it does not mutate the originals.
                     vehicles = stabilize_vehicle_ids(
@@ -315,8 +348,12 @@ def run(args):
                             # Person tracking remains separate from vehicle IDs.
                             extra_people=[dict(d,track_id=None) for d in extra_people if in_roi(d["point"],roi)]
                             blockers=append_tiles(blockers,extra_people)
-                        held=continuity.update(vehicles,observed_at,roi)
-                        vehicles=[d for d in vehicles if in_roi(d["point"],roi)]
+                        if covered:
+                            covered_status=covered_tracker.update(vehicles,observed_at)
+                            covered_log.write(cycle,frame_count,observed_at,covered_status)
+                        held=continuity.update(vehicles,observed_at,roi,extra_roi=covered_roi)
+                        vehicles=[d for d in vehicles if in_roi(d["point"],roi) or
+                                  (covered_roi and in_roi(d["point"],covered_roi))]
                         recall_log.write(cycle,frame_count,observed_at,vehicles,held)
                     mask_found += sum(
                         bool(d.get("segmentation_contour")) for d in vehicles)
@@ -334,7 +371,8 @@ def run(args):
                 view_frame = (draw_vehicle_contours(frame, vehicles, compact=True)
                               if args.segmentation_tracking and display_mode != "clean" else frame)
                 last = draw_preview(view_frame, vehicles, blockers, observed_at, cycle, cv2,
-                                    mode=display_mode, tracker=settings["tracker"], held=held, roi=roi)
+                                    mode=display_mode, tracker=settings["tracker"], held=held, roi=roi,
+                                    covered_roi=covered_roi, covered_status=covered_status)
                 processed += 1
                 if output is not None:
                     if writer is None:
@@ -377,6 +415,8 @@ def run(args):
                     if high_recall:
                         supplemental=YOLO(args.supplement_model)
                         continuity=ContinuityDisplay(parked_hold=12. if precision else 4.,lock_seconds=2. if precision else 0.)
+                        if covered:
+                            covered_tracker=CoveredObservation(covered_roi)
                     frame_count = 0
                     cycle += 1
                     start_clock = time.monotonic()
@@ -390,6 +430,8 @@ def run(args):
             writer.release()
         if recall_log is not None:
             recall_log.close()
+        if covered_log is not None:
+            covered_log.close()
         if not args.no_window:
             cv2.destroyAllWindows()
 
@@ -427,6 +469,7 @@ def main(argv=None):
     parser.add_argument("--save-video", action="store_true", help="検出矩形を重ねたMP4を保存")
     parser.add_argument("--all-frames", action="store_true", help="間引かずに全フレーム解析")
     parser.add_argument("--loop", action="store_true", help="停止まで同じ元動画を繰り返す")
+    parser.add_argument("--covered-garage",action="store_true",help="separate covered parking ROI and local crop")
     parser.add_argument("--precision",action="store_true",help="sliced detection and confirmed stationary hold")
     parser.add_argument("--tile-imgsz",type=int,default=960)
     parser.add_argument("--high-recall",action="store_true",help="secondary detector and ROI continuity experiment")
