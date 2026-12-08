@@ -20,6 +20,7 @@
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
 <script defer="" src="./admin.js?v=20261112-code-cleanup-1"></script>
 <script defer="" src="./recording-demo.js?v=20261030-home-experiment-modes-1"></script>
+<script defer src="./admin-vision-control.js?v=20261208"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -92,6 +93,35 @@
 </div>
 <p class="muted">ログイン中は編集内容を約1秒後に自動保存します。</p>
 </details>
+<details class="palette-section" id="vision-control-panel">
+<summary>画像・動画・リアルタイム判定の管理</summary>
+<p id="vision-connection" role="status">研究PCとの接続を確認中</p>
+<div id="vision-controls" hidden>
+<label>入力設定<select id="vision-profile">
+<option value="usb">自宅・USBカメラ</option><option value="camo">自宅・Camo</option>
+<option value="home_video">自宅・録画専用</option><option value="nikko_video">道の駅日光・録画専用</option>
+</select></label>
+<p id="vision-profile-status" class="muted"></p>
+<label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
+<label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
+<button type="button" id="vision-register">選択施設の区画・入力を登録</button>
+<label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
+<button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
+<p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
+<label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
+<label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
+<label class="check-row"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
+<div id="vision-auth" hidden>
+<label>送信用管理者メール<input id="vision-email" type="email" autocomplete="off"></label>
+<label>送信用パスワード<input id="vision-password" type="password" autocomplete="new-password"></label>
+</div>
+<p class="muted">録画と実カメラの施設IDは分離します。静止画は停車の継続確認ができないため、案内データにしません。公開の切替は下の空き状況パネルを使用します（録画実演は既存の自動切替）。</p>
+<button type="button" id="vision-start">判定を開始</button>
+<button type="button" id="vision-stop">判定を停止</button>
+<p id="vision-job" role="status" aria-live="polite"></p>
+<img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">
+<pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre>
+</div></details>
 <!-- カメラ連携の状態。公開は明示的な管理者操作だけで変更する。 -->
 <details class="palette-section" id="live-monitor-panel">
 <summary>カメラによる空き状況・車両追跡</summary>

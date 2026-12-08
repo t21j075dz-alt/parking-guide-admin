@@ -41,3 +41,6 @@ vehicle_mask_training_runs/
 config_nikko_video_demo.json
 config_nikko_video_demo_backup_*.json
 config_nikko_video_demo_backup*.json
+
+# Admin controller transient settings
+config*.tmp

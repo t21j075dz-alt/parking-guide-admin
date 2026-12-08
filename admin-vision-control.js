@@ -1,0 +1,96 @@
+(() => {
+  "use strict";
+  const $ = id => document.getElementById("vision-" + id);
+  if (!$("connection")) return;
+  if (location.origin !== "http://127.0.0.1:8765") {
+    $("connection").textContent = "判定操作には研究PCのローカル管理者アプリが必要です。駐車場_管理者アプリを開始.cmd を実行してください。GitHub Pagesでは映像解析を起動できません。";
+    return;
+  }
+  let token = "", previewUrl = "", busy = false, running = false;
+  const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
+  async function api(action, body) {
+    const response = await fetch("/api/vision/" + action, {
+      method: body ? "POST" : "GET",
+      headers: {"X-Parking-Admin":token, ...(body ? {"Content-Type":"application/json"} : {})},
+      ...(body ? {body:JSON.stringify(body)} : {}), cache:"no-store",
+      signal:AbortSignal.timeout(10000)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
+    return data;
+  }
+  function context() {
+    const profile = $("profile").value;
+    const layout = typeof getCurrentLayout === "function" ? getCurrentLayout() : null;
+    if (!layout || layout.facilityId !== expected[profile]) throw new Error("先に管理マップで対象施設を選択してください");
+    const ids = (layout.objects || []).filter(o => o.objectType === "parkingSpace" && o.cameraCoverage !== "outside").map(o => o.uid);
+    if (!ids.length) throw new Error("管理マップに駐車区画を登録してください");
+    return {profile, facility:layout.facilityId, ids};
+  }
+  function sync() {
+    if ($("mode").value === "image") $("publish").checked = false;
+    $("publish").disabled = $("mode").value === "image" || running;
+    $("auth").hidden = !$("publish").checked;
+    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop"]) $(id).disabled = running || busy;
+    $("stop").disabled = !running || busy;
+  }
+  async function refresh() {
+    const status = await api("status");
+    running = status.running;
+    const p = status.profiles[$("profile").value];
+    $("profile-status").textContent = p.registered ? "設定済み / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
+    $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
+      status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
+    $("log").textContent = status.log.join("\n");
+    if (status.preview) {
+      const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token},cache:"no-store",signal:AbortSignal.timeout(5000)});
+      if (r.ok) {
+        const next = URL.createObjectURL(await r.blob());
+        $("preview").src = next; $("preview").hidden = false;
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = next;
+      }
+    } else {
+      $("preview").hidden = true;
+      $("preview").removeAttribute("src");
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = "";
+    }
+    sync();
+  }
+  async function act(action, build) {
+    if (busy) return;
+    busy = true; sync();
+    try {
+      await api(action, build());
+      await refresh();
+    } catch (e) { $("job").textContent = e.message; }
+    finally { $("password").value = ""; busy = false; sync(); }
+  }
+  $("register").addEventListener("click", () => {
+    if (!confirm("選択施設の区画IDを設定に登録します。入力変更時は再校正が必要です。続行しますか？")) return;
+    act("register", () => ({...context(),camera:Number($("camera").value),external:$("external").checked}));
+  });
+  $("calibrate").addEventListener("click", () => act("start", () => ({...context(),mode:"calibrate",media:$("media").value.trim()})));
+  $("start").addEventListener("click", () => {
+    if ($("publish").checked && !confirm("選択した施設へ判定データを送信します。録画は実際の空きではありません。開始しますか？")) return;
+    act("start", () => ({...context(),mode:$("mode").value,media:$("media").value.trim(),publish:$("publish").checked,loop:$("loop").checked,email:$("email").value,password:$("password").value}));
+  });
+  $("stop").addEventListener("click", () => act("stop", () => ({})));
+  $("mode").addEventListener("change", sync);
+  $("publish").addEventListener("change", sync);
+  $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));
+  async function poll() {
+    try { if (!busy) await refresh(); }
+    catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }
+    finally { setTimeout(poll, 2000); }
+  }
+  (async () => {
+    try {
+      token = (await api("session")).token;
+      $("connection").textContent = "研究PC接続済み（ローカル専用）";
+      $("controls").hidden = false;
+      await poll();
+    } catch (e) { $("connection").textContent = "接続できません：" + e.message; }
+  })();
+})();

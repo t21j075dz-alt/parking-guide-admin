@@ -792,6 +792,8 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
 
 def main():
     parser = argparse.ArgumentParser(description="YOLO駐車場カメラ監視・車両追跡")
+    parser.add_argument("--admin-control-dir", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--admin-stdin-auth", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
     parser.add_argument("--preview", action="store_true", help="検知範囲と状態を表示する")
     parser.add_argument("--dry-run", action="store_true", help="クラウドに書き込まず試す")
@@ -830,6 +832,12 @@ def main():
         if not args.dry_run:
             raise ValueError("セグメンテーション追跡の比較実験は必ず --dry-run を付けてください（誤案内防止）")
     config = load_config(args.config)
+    control = Path(args.admin_control_dir) if args.admin_control_dir else None
+    if args.admin_stdin_auth and control is None:
+        raise ValueError("管理画面経由の起動が必要です")
+    def stop_requested():
+        return control is not None and (control / "stop").exists()
+    last_preview = 0.0
     from video_demo_support import (
         require_demo_mode, parse_verified_empty, draw_demo_watermark,
         verify_overlay_with_operator, demo_status_rows, set_demo_visibility,
@@ -906,10 +914,18 @@ def main():
     writer = None
     if not args.dry_run and (not video_mode or args.demo_publish):
         print("Supabaseの管理者アカウントでログインします。")
-        email = input("管理者メールアドレス: ").strip()
-        password = getpass("パスワード（画面に表示されません）: ")
+        if args.admin_stdin_auth:
+            credentials = json.loads(sys.stdin.readline())
+            email, password = credentials["email"], credentials["password"]
+            del credentials
+        else:
+            email = input("管理者メールアドレス: ").strip()
+            password = getpass("パスワード（画面に表示されません）: ")
         writer = SupabaseWriter(config["supabase_url"], config["publishable_key"], email, password)
         del password
+        if control is not None:
+            from admin_vision_contract import verify_cloud_layout
+            verify_cloud_layout(writer, config)
 
     zones = config["space_zones"]
     initial_empty_deadline = None
@@ -1050,7 +1066,7 @@ def main():
         else:
             print("【録画について】生映像とYOLO判定付き動画をPC内に別々に保存します")
         print("【原因の特定】同じフォルダの「駐車区画_判定診断.csv」に位置・停止・区画投票を記録します")
-        while True:
+        while not stop_requested():
             frame, sequence = recording.next_frame(sequence)
             if frame is None:  # ループOFFのときだけ録画の終端で終了。
                 break
@@ -1243,6 +1259,10 @@ def main():
                     annotated, cv2, recording.frame_index / recording.fps
                 )
             visual_recorder.write(annotated, now=time.monotonic())
+            if control is not None and time.monotonic() - last_preview >= 1:
+                from admin_vision_contract import write_preview
+                write_preview(control, annotated, cv2)
+                last_preview = time.monotonic()
             should_send = changed or now - last_push >= 5 or (bool(pending_sessions) and now - last_push >= 1)
             if should_send:
                 if writer:
@@ -1254,6 +1274,8 @@ def main():
                     } for uid, status in statuses.items()])
                     try:
                         writer.upsert("parking_live_status", rows, "facility_id,space_uid")
+                        if control is not None:
+                            print("【区画データ送信成功】" + utc_now(), flush=True)
                         # 警告は人数・台数とブール値のみ。動画/個人ID/追跡位置は送らない。
                         # 警告テーブル未作成でも、従来の満空・車両セッションは継続する。
                         if traffic_safety is not None and current_traffic_safety is not None:
