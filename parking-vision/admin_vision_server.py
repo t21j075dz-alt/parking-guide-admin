@@ -5,6 +5,8 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
+from urllib import request, error
+import time
 import json
 import os
 import re
@@ -25,6 +27,32 @@ HOST = "127.0.0.1"
 PORT = 8765
 ORIGIN = f"http://{HOST}:{PORT}"
 TOKEN = secrets.token_urlsafe(32)
+AUTH_CACHE = {}
+
+def verify_operator(token):
+    if not isinstance(token,str) or len(token)>8192 or not token:
+        return False
+    now=time.monotonic()
+    if AUTH_CACHE.get(token,0)>now:
+        return True
+    match=re.search(r'publishableKey:\s*"([^"]+)"',(ROOT/"sync-config.js").read_text(encoding="utf-8"))
+    if not match:
+        return False
+    req=request.Request(PROJECT_URL+"/rest/v1/rpc/parking_admin_authorized",data=b"{}",headers={"apikey":match.group(1),"Authorization":"Bearer "+token,"Content-Type":"application/json"},method="POST")
+    try:
+        with request.urlopen(req,timeout=8) as response:
+            ok=json.load(response) is True
+    except (OSError,ValueError):
+        return False
+    if ok:
+        AUTH_CACHE.clear()
+        AUTH_CACHE[token]=now+15
+    return ok
+
+def write_job_token(directory, token):
+    temp=directory/"access.tmp"
+    temp.write_text(token,encoding="utf-8")
+    os.replace(temp,directory/"access.token")
 LOCK = threading.RLock()
 LOG = deque(maxlen=100)
 WORK = Path(tempfile.mkdtemp(prefix="parking-admin-"))
@@ -141,13 +169,14 @@ def build_command(data, directory):
         if data.get("loop") is True:
             command += ["--loop-video"]
     if data.get("publish") is True:
-        email, password = data.get("email"), data.get("password")
-        if not isinstance(email, str) or not isinstance(password, str) or not email or not password:
-            raise ValueError("送信用管理者の認証情報が必要です")
-        command += ["--admin-stdin-auth"]
+        access = data.get("_access")
+        if not access:
+            raise ValueError("管理者ログインが必要です")
+        write_job_token(directory,access)
+        command += ["--admin-browser-auth"]
         if mode == "video":
             command += ["--demo-publish"]
-        return command, json.dumps({"email": email, "password": password}, ensure_ascii=False)
+        return command, None
     return command + ["--dry-run"], None
 
 def running():
@@ -187,6 +216,7 @@ def launch(data):
         with LOCK:
             if JOB["process"] is process:
                 JOB["exit"] = result
+                (directory/"access.token").unlink(missing_ok=True)
     threading.Thread(target=collect, daemon=True).start()
 
 class Handler(BaseHTTPRequestHandler):
@@ -206,8 +236,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_bytes(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
     def host_ok(self):
         return self.headers.get("Host") == f"{HOST}:{PORT}" and self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+    def access_token(self):
+        auth=self.headers.get("Authorization","")
+        return auth[7:] if auth.startswith("Bearer ") else ""
     def authorized(self):
-        return self.host_ok() and secrets.compare_digest(self.headers.get("X-Parking-Admin", ""), TOKEN)
+        return (self.host_ok() and secrets.compare_digest(self.headers.get("X-Parking-Admin", ""), TOKEN)
+                and verify_operator(self.access_token()))
     def do_GET(self):
         if not self.host_ok():
             return self.json({"error":"ローカル接続のみ"}, 403)
@@ -217,8 +251,27 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not self.authorized():
                 return self.json({"error":"管理画面から接続してください"}, 403)
+            if path == "/api/vision/bundle":
+                from admin_vision_bundle import build_bundle
+                with LOCK:
+                    if running(): return self.json({"error":"判定を停止してからZIPを作成してください"},409)
+                    try: archive=build_bundle(ROOT,VISION,WORK)
+                    except (OSError,ValueError) as exc: return self.json({"error":str(exc)},400)
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/zip")
+                    self.send_header("Content-Disposition",'attachment; filename="parking-research-transfer.zip"')
+                    self.send_header("Content-Length",str(archive.stat().st_size))
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("Cross-Origin-Resource-Policy","same-origin")
+                    self.end_headers()
+                    with archive.open("rb") as source: shutil.copyfileobj(source,self.wfile)
+                finally: archive.unlink(missing_ok=True)
+                return
             with LOCK:
                 if path == "/api/vision/status":
+                    if running() and JOB["directory"] and (JOB["directory"]/"access.token").exists():
+                        write_job_token(JOB["directory"],self.access_token())
                     profiles = {}
                     for p in PROFILES:
                         try:
@@ -295,6 +348,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("管理マップで対象施設を選択してください")
                     register(profile, data)
                 elif action == "/api/vision/start":
+                    data["_access"]=self.access_token()
                     launch(data)
                 else:
                     return self.json({"error":"not found"},404)

@@ -13,7 +13,7 @@ class AdminVisionServerTests(unittest.TestCase):
         self.port = self.server.server_address[1]
         self.host = "127.0.0.1:" + str(self.port)
         self.origin = "http://" + self.host
-        self.patch = patch.multiple(controller, PORT=self.port, ORIGIN=self.origin)
+        self.patch = patch.multiple(controller, PORT=self.port, ORIGIN=self.origin, verify_operator=lambda token:token=="test-admin-access")
         self.patch.start()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -43,7 +43,7 @@ class AdminVisionServerTests(unittest.TestCase):
         code, body = self.request("GET","/api/vision/session")
         self.assertEqual(code,200)
         token = json.loads(body)["token"]
-        headers = {"X-Parking-Admin":token,"Content-Type":"application/json","Origin":"http://wrong.example"}
+        headers = {"X-Parking-Admin":token,"Authorization":"Bearer test-admin-access","Content-Type":"application/json","Origin":"http://wrong.example"}
         self.assertEqual(self.request("POST","/api/vision/stop",headers,"{}")[0],403)
         headers["Origin"] = self.origin
         with patch.object(controller,"running",return_value=False):

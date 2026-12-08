@@ -12,7 +12,7 @@
   async function api(action, body) {
     const response = await fetch("/api/vision/" + action, {
       method: body ? "POST" : "GET",
-      headers: {"X-Parking-Admin":token, ...(body ? {"Content-Type":"application/json"} : {})},
+      headers: {"X-Parking-Admin":token, Authorization:"Bearer "+(await refreshAdminAccess()||""), ...(body ? {"Content-Type":"application/json"} : {})},
       ...(body ? {body:JSON.stringify(body)} : {}), cache:"no-store",
       signal:AbortSignal.timeout(10000)
     });
@@ -62,7 +62,7 @@
     $("approve").hidden = !nextApproval;
     $("approval-message").textContent = nextApproval?.description || "";
     if (status.preview) {
-      const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token},cache:"no-store",signal:AbortSignal.timeout(5000)});
+      const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(5000)});
       if (r.ok) {
         const next = URL.createObjectURL(await r.blob());
         $("preview").src = next; $("preview").hidden = false;
@@ -86,7 +86,7 @@
       await api(action, build());
       await refresh();
     } catch (e) { $("job").textContent = e.message; }
-    finally { $("password").value = ""; busy = false; sync(); }
+    finally { busy = false; sync(); }
   }
   $("register").addEventListener("click", () => {
     if (!confirm("選択施設の区画IDを設定に登録します。入力変更時は再校正が必要です。続行しますか？")) return;
@@ -103,7 +103,7 @@
   }
   $("gate-photo").addEventListener("click",async()=>{
     try {
-      const r=await fetch("/api/vision/gate-preview",{headers:{"X-Parking-Admin":token},cache:"no-store",signal:AbortSignal.timeout(5000)});
+      const r=await fetch("/api/vision/gate-preview",{headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(5000)});
       if(!r.ok) throw new Error("元映像がありません");
       const next=URL.createObjectURL(await r.blob());
       if(gatePhotoUrl) URL.revokeObjectURL(gatePhotoUrl);
@@ -138,7 +138,7 @@
   $("start").addEventListener("click", () => {
     if ($("publish").checked && !confirm("選択した施設へ判定データを送信します。録画は実際の空きではありません。開始しますか？")) return;
     if ($("record-people").checked && !confirm("出入口ラインと内側方向は実映像で確認済みですか？営業中の通過を日別統計に保存します。")) return;
-    act("start", () => ({...context(),mode:$("mode").value,media:$("media").value.trim(),publish:$("publish").checked,recordPeople:$("record-people").checked,loop:$("loop").checked,email:$("email").value,password:$("password").value}));
+    act("start", () => ({...context(),mode:$("mode").value,media:$("media").value.trim(),publish:$("publish").checked,recordPeople:$("record-people").checked,loop:$("loop").checked}));
   });
   $("stop").addEventListener("click", () => act("stop", () => ({})));
   $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
@@ -146,7 +146,7 @@
   $("publish").addEventListener("change", sync);
   $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));
   async function poll() {
-    try { if (!busy) await refresh(); }
+    try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
     catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }
     finally { setTimeout(poll, 2000); }
   }
@@ -155,6 +155,7 @@
       token = (await api("session")).token;
       $("connection").textContent = "研究PC接続済み（ローカル専用）";
       $("controls").hidden = false;
+      window.ParkingLocalVision={async download(){const access=await refreshAdminAccess(); const r=await fetch("/api/vision/bundle",{headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(access||"")},cache:"no-store"});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||"ZIP作成失敗");}return r.blob();},async stop(){return api("stop",{});}};
       await poll();
     } catch (e) { $("connection").textContent = "接続できません：" + e.message; }
   })();

@@ -490,7 +490,20 @@ class SupabaseWriter:
         self.refresh_token = data["refresh_token"]
         self.expires_at = time.monotonic() + int(data.get("expires_in", 3600))
 
+    @classmethod
+    def from_browser(cls,url,key,token_path):
+        self=cls.__new__(cls)
+        self.url=url.rstrip("/")
+        self.key=key
+        self.token_path=Path(token_path)
+        self._ensure_token()
+        return self
+
     def _ensure_token(self):
+        if getattr(self,"token_path",None) is not None:
+            self.access_token=self.token_path.read_text(encoding="utf-8").strip()
+            if not self.access_token: raise ValueError("管理者認証がありません")
+            return
         if time.monotonic() + 60 < self.expires_at:
             return
         data = self._call(
@@ -800,6 +813,7 @@ def main():
     parser = argparse.ArgumentParser(description="YOLO駐車場カメラ監視・車両追跡")
     parser.add_argument("--admin-control-dir", default="", help=argparse.SUPPRESS)
     parser.add_argument("--admin-stdin-auth", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--admin-browser-auth", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--record-pedestrian-flow", action="store_true", help="ライブの営業中通過をローカルの日別統計に保存（クラウド共有と独立）")
     parser.add_argument("--tracker", choices=("tracktrack","botsort","bytetrack","config"), default="tracktrack", help="通常運用の追跡方式（標準TrackTrack）")
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
@@ -943,15 +957,19 @@ def main():
     writer = None
     if not args.dry_run and (not video_mode or args.demo_publish):
         print("Supabaseの管理者アカウントでログインします。")
-        if args.admin_stdin_auth:
+        if args.admin_browser_auth:
+            if control is None: raise ValueError("管理画面経由の起動が必要です")
+            writer=SupabaseWriter.from_browser(config["supabase_url"],config["publishable_key"],control/"access.token")
+        elif args.admin_stdin_auth:
             credentials = json.loads(sys.stdin.readline())
             email, password = credentials["email"], credentials["password"]
             del credentials
         else:
             email = input("管理者メールアドレス: ").strip()
             password = getpass("パスワード（画面に表示されません）: ")
-        writer = SupabaseWriter(config["supabase_url"], config["publishable_key"], email, password)
-        del password
+        if not args.admin_browser_auth:
+            writer = SupabaseWriter(config["supabase_url"], config["publishable_key"], email, password)
+            del password
         if control is not None:
             from admin_vision_contract import verify_cloud_layout
             verify_cloud_layout(writer, config)

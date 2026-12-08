@@ -133,10 +133,7 @@
 <label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
 <label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
 <label class="check-row"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
-<div id="vision-auth" hidden>
-<label>送信用管理者メール<input id="vision-email" type="email" autocomplete="off"></label>
-<label>送信用パスワード<input id="vision-password" type="password" autocomplete="new-password"></label>
-</div>
+<p id="vision-auth" hidden class="muted">現在ログイン中の管理者認証を使用します。再入力は不要です。</p>
 <p class="muted">録画と実カメラの施設IDは分離します。静止画は停車の継続確認ができないため、案内データにしません。公開の切替は下の空き状況パネルを使用します（録画実演は既存の自動切替）。</p>
 <button type="button" id="vision-start">判定を開始</button>
 <button type="button" id="vision-stop">判定を停止</button>
