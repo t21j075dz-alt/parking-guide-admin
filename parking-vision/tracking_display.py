@@ -13,7 +13,7 @@ def display_state(item, phase="", recorded_phase=None):
         return WHITE, "PEDESTRIAN"
     if name in TWO_WHEELS:
         return GREEN, "TWO WHEEL"
-    if item.get("night_verified") is False:
+    if item.get("static_image") or item.get("night_verified") is False:
         return GRAY, "UNVERIFIED"
     if recorded_phase in ("parking_in", "exiting"):
         return ORANGE, "PARKING IN" if recorded_phase == "parking_in" else "EXITING"

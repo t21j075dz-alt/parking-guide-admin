@@ -113,7 +113,8 @@
 <label>施設内側の点 x,y<input id="vision-gate-inside" type="text" placeholder="0.5,0.7"></label>
 <button type="button" id="vision-gate-load">保存済みの出入口設定を読み込む</button>
 <button type="button" id="vision-gate-save">出入口と営業時間を登録</button>
-<p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画／送信OFFのテストは営業集計に加えません。</p>
+<p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
+<label class="check-row"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label>
 <p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p>
 </fieldset>
 <label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>

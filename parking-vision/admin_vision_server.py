@@ -130,6 +130,12 @@ def build_command(data, directory):
     if mode not in ("video", "live"):
         raise ValueError("判定モードが不正です")
     command = ["monitor.py", "--config", str(path), "--admin-control-dir", str(directory), "--tracker", "tracktrack"]
+    if data.get("recordPeople") is True:
+        if mode != "live" or not gate_settings(cfg.get("pedestrian_gate")):
+            raise ValueError("営業集計の保存にはライブと出入口登録が必要です")
+        if not (cfg.get("pedestrian_operations") or {}).get("weeklyHours"):
+            raise ValueError("施設の営業時間を登録し、出入口と営業時間を再登録してください")
+        command += ["--record-pedestrian-flow"]
     if mode == "video":
         command += ["--video", media_path(data.get("media"), VIDEOS)]
         if data.get("loop") is True:

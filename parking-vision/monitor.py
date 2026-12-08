@@ -657,7 +657,8 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
                 if d["confidence"] >= occupancy_confidence]
     if obstacle_model:
         results_extra = obstacle_model.predict(model_frame, conf=confidence, verbose=False)
-        blockers.extend(detector_boxes(results_extra[0], width, height, BLOCKING_NAMES))
+        # Pedestrians come from a tracking model, never an untracked second detection.
+        blockers.extend(detector_boxes(results_extra[0], width, height, BLOCKING_NAMES - {"person"}))
     mark_vehicle_overlap(blockers, vehicles)
     return vehicles, blockers
 
@@ -799,6 +800,7 @@ def main():
     parser = argparse.ArgumentParser(description="YOLO駐車場カメラ監視・車両追跡")
     parser.add_argument("--admin-control-dir", default="", help=argparse.SUPPRESS)
     parser.add_argument("--admin-stdin-auth", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--record-pedestrian-flow", action="store_true", help="ライブの営業中通過をローカルの日別統計に保存（クラウド共有と独立）")
     parser.add_argument("--tracker", choices=("tracktrack","botsort","bytetrack","config"), default="tracktrack", help="通常運用の追跡方式（標準TrackTrack）")
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
     parser.add_argument("--preview", action="store_true", help="検知範囲と状態を表示する")
@@ -873,6 +875,9 @@ def main():
     tracker_file = select_tracker(args.tracker, config.get("tracker_file", DEFAULT_TRACKER))
     print("【追跡方式】" + str(tracker_file), flush=True)
     gate = gate_settings(config.get("pedestrian_gate"))
+    if args.record_pedestrian_flow and (video_mode or not gate):
+        raise ValueError("営業集計の保存にはライブと出入口登録が必要です")
+    persist_people = args.record_pedestrian_flow or (control is None and not args.dry_run and not video_mode and bool(gate))
     people_flow = CrossingCounter(gate)
     last_people_summary = -1e9
     operations = config.get("pedestrian_operations", {})
@@ -1188,7 +1193,8 @@ def main():
                 h,w = frame.shape[:2]
                 if "person" not in primary_classes:
                     blockers = [d for d in blockers if d.get("name") != "person"]
-                    blockers.extend(detector_boxes(aux,w,h,{"person"}))
+                    blockers.extend(d for d in detector_boxes(aux,w,h,{"person"})
+                                    if d["confidence"] >= float(config.get("confidence",.35)))
                 # Use only missing two-wheel classes, with independent raw ID namespace.
                 extras = detector_boxes(aux,w,h,{"bicycle","motorcycle"}-primary_classes)
                 for d in extras:
@@ -1207,12 +1213,12 @@ def main():
             stamp = datetime.now(timezone.utc)
             # Recorded playback counts crossings for this loop only, not business statistics.
             open_now = business_open(operations, stamp)
-            crossings = people_flow.observe(blockers, track_now, enabled=(video_mode or open_now))
-            if crossings and not video_mode and not args.dry_run:
+            crossings = people_flow.observe(blockers, track_now, enabled=(video_mode or not persist_people or open_now))
+            if crossings and persist_people and not video_mode and open_now:
                 save_counts(config["facility_id"], config["camera_id"], crossings, stamp)
             if now - last_people_summary >= 1 or crossings:
                 write_summary(control, {"configured":bool(gate),"recorded":video_mode,"dry_run":args.dry_run,
-                    "business_open":open_now,"entered":people_flow.entered,"exited":people_flow.exited,
+                    "business_open":open_now,"persistent":persist_people,"entered":people_flow.entered,"exited":people_flow.exited,
                     "visible":people_flow.current,"checked_at":utc_now()})
                 last_people_summary = now
             person_diagnostic_recorder.write(blockers, track_now if video_mode else now)

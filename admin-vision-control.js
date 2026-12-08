@@ -30,6 +30,8 @@
   function sync() {
     if ($("mode").value === "image") $("publish").checked = false;
     $("publish").disabled = $("mode").value === "image" || running;
+    if ($("mode").value !== "live") $("record-people").checked = false;
+    $("record-people").disabled = $("mode").value !== "live" || running || busy;
     $("auth").hidden = !$("publish").checked;
     for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
     $("stop").disabled = !running || busy;
@@ -41,7 +43,7 @@
     profiles = status.profiles;
     const p = profiles[$("profile").value];
     const people = status.profile === $("profile").value ? status.pedestrian : null;
-    $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : people.dry_run ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
+    $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : !people.persistent ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
     $("history").textContent = (p.history || []).length ? "営業日別・このカメラ（直近30記録日）\n" + p.history.map(r=>r.day+"：入 "+r.entered+" / 退 "+r.exited).join("\n") : "営業日別の保存記録なし";
     $("profile-status").textContent = p.registered ? "設定済み / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
     $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
@@ -106,7 +108,8 @@
   $("calibrate").addEventListener("click", () => act("start", () => ({...context(),mode:"calibrate",media:$("media").value.trim()})));
   $("start").addEventListener("click", () => {
     if ($("publish").checked && !confirm("選択した施設へ判定データを送信します。録画は実際の空きではありません。開始しますか？")) return;
-    act("start", () => ({...context(),mode:$("mode").value,media:$("media").value.trim(),publish:$("publish").checked,loop:$("loop").checked,email:$("email").value,password:$("password").value}));
+    if ($("record-people").checked && !confirm("出入口ラインと内側方向は実映像で確認済みですか？営業中の通過を日別統計に保存します。")) return;
+    act("start", () => ({...context(),mode:$("mode").value,media:$("media").value.trim(),publish:$("publish").checked,recordPeople:$("record-people").checked,loop:$("loop").checked,email:$("email").value,password:$("password").value}));
   });
   $("stop").addEventListener("click", () => act("stop", () => ({})));
   $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));

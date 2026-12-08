@@ -24,6 +24,8 @@ def main():
         cfg.get("tracker_file", DEFAULT_TRACKER), int(cfg.get("image_size", 960)),
         confidence, cfg.get("night_vision_mode", "auto"))
     vehicles = [v for v in vehicles if v["confidence"] >= confidence]
+    for v in vehicles:
+        v["static_image"] = True
     result = classify_spaces(vehicles, blockers, cfg["space_zones"])
     # A single image cannot establish stationary vehicles or verify vacancy.
     result = {uid: ("unknown" if value in ("available", "occupied") else value)
