@@ -6,7 +6,7 @@
     $("connection").textContent = "判定操作には研究PCのローカル管理者アプリが必要です。駐車場_管理者アプリを開始.cmd を実行してください。GitHub Pagesでは映像解析を起動できません。";
     return;
   }
-  let token = "", previewUrl = "", busy = false, running = false;
+  let token = "", previewUrl = "", busy = false, running = false, approvalId = null;
   const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
   async function api(action, body) {
     const response = await fetch("/api/vision/" + action, {
@@ -33,6 +33,7 @@
     $("auth").hidden = !$("publish").checked;
     for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop"]) $(id).disabled = running || busy;
     $("stop").disabled = !running || busy;
+    $("approve").disabled = busy || !approvalId;
   }
   async function refresh() {
     const status = await api("status");
@@ -42,6 +43,10 @@
     $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
     $("log").textContent = status.log.join("\n");
+    const nextApproval = status.approval || null;
+    if (nextApproval?.id !== approvalId) approvalId = null;
+    $("approve").hidden = !nextApproval;
+    $("approval-message").textContent = nextApproval?.description || "";
     if (status.preview) {
       const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token},cache:"no-store",signal:AbortSignal.timeout(5000)});
       if (r.ok) {
@@ -49,6 +54,7 @@
         $("preview").src = next; $("preview").hidden = false;
         if (previewUrl) URL.revokeObjectURL(previewUrl);
         previewUrl = next;
+        approvalId = nextApproval?.id || null;
       }
     } else {
       $("preview").hidden = true;
@@ -77,6 +83,7 @@
     act("start", () => ({...context(),mode:$("mode").value,media:$("media").value.trim(),publish:$("publish").checked,loop:$("loop").checked,email:$("email").value,password:$("password").value}));
   });
   $("stop").addEventListener("click", () => act("stop", () => ({})));
+  $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
   $("mode").addEventListener("change", sync);
   $("publish").addEventListener("change", sync);
   $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));

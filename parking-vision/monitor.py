@@ -838,6 +838,7 @@ def main():
     def stop_requested():
         return control is not None and (control / "stop").exists()
     last_preview = 0.0
+    last_readback = -1e9
     from video_demo_support import (
         require_demo_mode, parse_verified_empty, draw_demo_watermark,
         verify_overlay_with_operator, demo_status_rows, set_demo_visibility,
@@ -1034,7 +1035,18 @@ def main():
                 # 画角が動く映像は静止カメラ用の一組の区画座標では判定できない。
                 # 先頭・中間・末尾の映像それぞれに区画を重ねて目視確認。
                 from import_nikko_map_alignment import verify_samples
-                verify_samples(args.video, zones, (first_w, first_h))
+                if control is None:
+                    verify_samples(args.video, zones, (first_w, first_h))
+                else:
+                    from admin_vision_contract import approve_preview
+                    verify_samples(args.video, zones, (first_w, first_h),
+                        approve=lambda view, message: approve_preview(control, view, cv2, message))
+            elif control is not None:
+                from admin_vision_contract import approve_preview
+                if not approve_preview(control, draw_demo_watermark(overlay(first_frame, zones,
+                        {uid: "unknown" for uid in zones}, [], []), cv2, 0), cv2,
+                        "録画冒頭の映像と区画が一致している場合のみ承認してください"):
+                    return
             elif not verify_overlay_with_operator(first_frame, zones, cv2):
                 print(f"【実演中止】録画と{len(zones)}区画が一致しないため共有しません。")
                 return
@@ -1276,6 +1288,14 @@ def main():
                         writer.upsert("parking_live_status", rows, "facility_id,space_uid")
                         if control is not None:
                             print("【区画データ送信成功】" + utc_now(), flush=True)
+                            if now - last_readback >= 20:
+                                from admin_vision_contract import readback_status
+                                last_readback = now
+                                try:
+                                    confirmed = readback_status(writer, rows)
+                                    print("【DB読戻し照合】" + ("一致" if confirmed else "不一致・別の送信元や区画設定を確認"), flush=True)
+                                except (error.URLError, OSError, ValueError, KeyError) as exc:
+                                    print("【DB読戻し照合失敗】" + type(exc).__name__, flush=True)
                         # 警告は人数・台数とブール値のみ。動画/個人ID/追跡位置は送らない。
                         # 警告テーブル未作成でも、従来の満空・車両セッションは継続する。
                         if traffic_safety is not None and current_traffic_safety is not None:

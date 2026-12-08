@@ -78,3 +78,54 @@ def write_preview(directory, image, cv2):
         except PermissionError:
             # Windows may have the previous preview open for a read.
             pass
+
+
+def compare_saved_rows(expected, actual):
+    """Match UID, source, status, and observation timestamp; never trust stale rows."""
+    from datetime import datetime
+    by_uid = {r.get("space_uid"): r for r in actual}
+    def timestamp(value):
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    for row in expected:
+        got = by_uid.get(row["space_uid"])
+        if not got or any(got.get(k) != row.get(k) for k in ("status", "source")):
+            return False
+        try:
+            if timestamp(got["checked_at"]) != timestamp(row["checked_at"]):
+                return False
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return False
+    return bool(expected)
+
+def readback_status(writer, rows):
+    """Read exactly the same facility from REST after a successful write."""
+    writer._ensure_token()
+    query = parse.urlencode({"facility_id": "eq." + rows[0]["facility_id"],
+                             "select": "space_uid,status,source,checked_at"})
+    req = request.Request(writer.url + "/rest/v1/parking_live_status?" + query,
+                          headers={"apikey": writer.key, "Authorization": "Bearer " + writer.access_token})
+    with request.urlopen(req, timeout=4) as res:
+        saved = json.load(res)
+    return compare_saved_rows(rows, saved)
+
+def approve_preview(control, view, cv2, description):
+    """Wait for a unique browser confirmation; no native window or silent approval."""
+    import secrets
+    import time
+    directory = Path(control)
+    key = secrets.token_hex(12)
+    write_preview(directory, view, cv2)
+    approval = directory / "approval.json"
+    pending = directory / "approval.tmp"
+    pending.write_text(json.dumps({"id": key, "description": description}, ensure_ascii=False), encoding="utf-8")
+    os.replace(pending, approval)
+    try:
+        while not (directory / "stop").exists():
+            answer = directory / ("approved-" + key)
+            if answer.exists():
+                answer.unlink()
+                return True
+            time.sleep(.1)
+        return False
+    finally:
+        approval.unlink(missing_ok=True)

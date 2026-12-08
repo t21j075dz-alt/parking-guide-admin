@@ -6,7 +6,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 import json
-import mimetypes
 import os
 import re
 import secrets
@@ -215,7 +214,13 @@ class Handler(BaseHTTPRequestHandler):
                         except (OSError, ValueError):
                             profiles[p] = {"registered":False}
                     directory = JOB["directory"]
-                    return self.json({"running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
+                    approval = None
+                    if directory and running():
+                        try:
+                            approval = json.loads((directory/"approval.json").read_text(encoding="utf-8"))
+                        except (OSError, ValueError):
+                            pass
+                    return self.json({"approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
                         "exit":JOB["exit"], "log":list(LOG), "profiles":profiles,
                         "preview":bool(directory and (directory/"preview.jpg").is_file())})
                 if path == "/api/vision/preview" and JOB["directory"]:
@@ -231,7 +236,8 @@ class Handler(BaseHTTPRequestHandler):
         file = ROOT / name
         if not file.is_file() or file.is_symlink():
             return self.json({"error":"not found"}, 404)
-        return self.send_bytes(200, file.read_bytes(), (mimetypes.guess_type(file.name)[0] or "text/plain")+"; charset=utf-8")
+        mime = {".js":"text/javascript", ".css":"text/css", ".html":"text/html"}[file.suffix]
+        return self.send_bytes(200, file.read_bytes(), mime+"; charset=utf-8")
     def do_POST(self):
         if not self.authorized() or self.headers.get("Origin") != ORIGIN:
             return self.json({"error":"ローカル管理画面のみ"}, 403)
@@ -249,6 +255,14 @@ class Handler(BaseHTTPRequestHandler):
                         (JOB["directory"]/"stop").touch()
                     elif running():
                         raise ValueError("校正はQ/Escで終了してください。静止画は処理完了までお待ちください")
+                elif action == "/api/vision/approve":
+                    if not running() or JOB["mode"] != "video":
+                        raise ValueError("確認待ちの録画がありません")
+                    directory = JOB["directory"]
+                    pending = json.loads((directory/"approval.json").read_text(encoding="utf-8"))
+                    if data.get("id") != pending["id"]:
+                        raise ValueError("確認対象が変更されました。再読み込みしてください")
+                    (directory / ("approved-" + pending["id"])).touch()
                 elif action == "/api/vision/register":
                     if running():
                         raise ValueError("判定中は登録を変更できません")

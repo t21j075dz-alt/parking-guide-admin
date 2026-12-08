@@ -1,5 +1,5 @@
 import unittest
-from admin_vision_contract import validate_ids, validate_layout, validate_profile, map_facility, PROJECT_URL
+from admin_vision_contract import validate_ids, validate_layout, validate_profile, map_facility, PROJECT_URL, compare_saved_rows
 
 class AdminVisionContractTests(unittest.TestCase):
     def config(self):
@@ -25,3 +25,11 @@ class AdminVisionContractTests(unittest.TestCase):
         for ids in [[],["space_001","space_001"],["wrong"]]:
             with self.assertRaises(ValueError):
                 validate_ids(ids)
+
+    def test_readback_requires_exact_fresh_result(self):
+        row = {"space_uid":"space_001","status":"occupied","source":"yolo","checked_at":"2026-12-08T05:00:00Z"}
+        self.assertTrue(compare_saved_rows([row], [dict(row, checked_at="2026-12-08T05:00:00+00:00")]))
+        self.assertFalse(compare_saved_rows([row], [dict(row, status="available")]))
+        self.assertFalse(compare_saved_rows([row], [dict(row, source="recorded_video_demo")]))
+        self.assertFalse(compare_saved_rows([row], [dict(row, checked_at="2026-12-08T04:59:55Z")]))
+        self.assertFalse(compare_saved_rows([row], []))
