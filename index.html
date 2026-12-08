@@ -105,6 +105,17 @@
 <label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
 <label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
 <button type="button" id="vision-register">選択施設の区画・入力を登録</button>
+<fieldset><legend>歩行者出入口の登録・集計（TrackTrack）</legend>
+<p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>
+<label class="check-row"><input id="vision-gate-enabled" type="checkbox">歩行者通過を集計</label>
+<label>ライン始点 x,y<input id="vision-gate-a" type="text" placeholder="0.2,0.5"></label>
+<label>ライン終点 x,y<input id="vision-gate-b" type="text" placeholder="0.8,0.5"></label>
+<label>施設内側の点 x,y<input id="vision-gate-inside" type="text" placeholder="0.5,0.7"></label>
+<button type="button" id="vision-gate-load">保存済みの出入口設定を読み込む</button>
+<button type="button" id="vision-gate-save">出入口と営業時間を登録</button>
+<p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画／送信OFFのテストは営業集計に加えません。</p>
+<p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p>
+</fieldset>
 <label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>

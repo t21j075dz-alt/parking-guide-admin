@@ -6,7 +6,7 @@
     $("connection").textContent = "判定操作には研究PCのローカル管理者アプリが必要です。駐車場_管理者アプリを開始.cmd を実行してください。GitHub Pagesでは映像解析を起動できません。";
     return;
   }
-  let token = "", previewUrl = "", busy = false, running = false, approvalId = null;
+  let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
   const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
   async function api(action, body) {
     const response = await fetch("/api/vision/" + action, {
@@ -31,14 +31,18 @@
     if ($("mode").value === "image") $("publish").checked = false;
     $("publish").disabled = $("mode").value === "image" || running;
     $("auth").hidden = !$("publish").checked;
-    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop"]) $(id).disabled = running || busy;
+    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
     $("stop").disabled = !running || busy;
     $("approve").disabled = busy || !approvalId;
   }
   async function refresh() {
     const status = await api("status");
     running = status.running;
-    const p = status.profiles[$("profile").value];
+    profiles = status.profiles;
+    const p = profiles[$("profile").value];
+    const people = status.profile === $("profile").value ? status.pedestrian : null;
+    $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : people.dry_run ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
+    $("history").textContent = (p.history || []).length ? "営業日別・このカメラ（直近30記録日）\n" + p.history.map(r=>r.day+"：入 "+r.entered+" / 退 "+r.exited).join("\n") : "営業日別の保存記録なし";
     $("profile-status").textContent = p.registered ? "設定済み / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
     $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
@@ -78,6 +82,27 @@
     if (!confirm("選択施設の区画IDを設定に登録します。入力変更時は再校正が必要です。続行しますか？")) return;
     act("register", () => ({...context(),camera:Number($("camera").value),external:$("external").checked}));
   });
+  function gateValue() {
+    if (!$("gate-enabled").checked) return {enabled:false};
+    function pair(id) {
+      const raw = $(id).value.trim().split(",");
+      if (raw.length !== 2 || raw.some(v=>!v.trim() || !Number.isFinite(Number(v)) || Number(v)<0 || Number(v)>1)) throw new Error("出入口座標は0〜1のx,yで入力してください");
+      return raw.map(Number);
+    }
+    return {enabled:true,a:pair("gate-a"),b:pair("gate-b"),inside:pair("gate-inside")};
+  }
+  $("gate-load").addEventListener("click",()=>{
+    const g=profiles[$("profile").value]?.gate || {};
+    $("gate-enabled").checked=g.enabled===true;
+    for (const k of ["a","b","inside"]) $("gate-"+k).value=Array.isArray(g[k])?g[k].join(","):"";
+  });
+  $("gate-save").addEventListener("click",()=>act("register",()=>{
+    const layout=getCurrentLayout();
+    const ops=layout?.operations || (typeof getCurrentFacilityRecord==="function" ? getCurrentFacilityRecord()?.operations : null) || {};
+    const profile=profiles[$("profile").value];
+    if (!profile?.registered) throw new Error("先に区画と入力を登録してください");
+    return {...context(),camera:profile.camera,external:true,gate:gateValue(),operations:ops};
+  }));
   $("calibrate").addEventListener("click", () => act("start", () => ({...context(),mode:"calibrate",media:$("media").value.trim()})));
   $("start").addEventListener("click", () => {
     if ($("publish").checked && !confirm("選択した施設へ判定データを送信します。録画は実際の空きではありません。開始しますか？")) return;

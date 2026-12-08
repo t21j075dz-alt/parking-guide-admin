@@ -40,6 +40,9 @@ from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
 from zone_geometry import normalize_corners, audit_zones
+from tracker_selection import select_tracker
+from tracking_display import display_state, TWO_WHEELS
+from pedestrian_flow import gate_settings, CrossingCounter, business_open, save_counts, write_summary, draw_gate
 
 # 古いconfig.jsonでも、同梱の駐車場用トラッカーを優先する。
 _TRACKER_PROFILE = Path(__file__).with_name("botsort-parking.yaml")
@@ -722,28 +725,30 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         is_obstacle = detection in obstacles
         unverified = (not is_obstacle and (detection.get("monitored") is False
                         or detection.get("night_verified") is False))
-        color = ((125, 125, 125) if detection.get("near_vehicle") else (70, 80, 240)) if is_obstacle else (135, 145, 155) if unverified else (70, 255, 80)
-        cv2.rectangle(view, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         ident = detection.get("track_id")
+        phase = phases.get(int(ident), "") if ident is not None and not is_obstacle and detection.get("monitored", True) else ""
+        if is_obstacle and detection.get("name") != "person":
+            color, state_label = (125,125,125) if detection.get("near_vehicle") else (70,80,240), "OBSTACLE"
+        else:
+            color, state_label = display_state(detection, phase, detection.get("recorded_display_phase"))
+        cv2.rectangle(view, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         if is_obstacle and detection.get("name") == "person":
-            track_label = ("ID" + str(ident)
+            track_label = ("P" + str(ident)
                            if detection.get("person_confirmed") and ident is not None
                            else "ID:CHECKING")
         elif is_obstacle:
             track_label = ""  # traffic cones / carts do not have person IDs
         else:
-            track_label = ("ID" + str(ident)) if ident is not None else "ID?"
+            track_label = ("V" + str(ident)) if ident is not None else ("RAW" + str(detection["ignored_raw_track_id"]) if detection.get("ignored_raw_track_id") is not None else "ID?")
         confidence = detection.get("confidence")
         value = f"{float(confidence):.2f}" if confidence is not None else "-"
-        phase = phases.get(int(ident), "") if ident is not None else ""
         detected_name = detection.get('name', 'object')
         if unverified:
             detected_name += "? (UNVERIFIED)"
         line = f"{detected_name} {track_label} {value}"
         if detection.get("near_vehicle"):
             line += " UNCERTAIN (near vehicle)"
-        if phase:
-            line += f" {phase.upper()}"
+        line += " " + state_label
         if detection.get("id_mask_bridged"):
             line += " MASK-ID-BRIDGE"
         if not is_obstacle and detection.get("monitored") is False:
@@ -771,7 +776,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     draw_text(
         f"VEHICLES VERIFIED: {sum(1 for v in vehicle_detections if v.get('night_verified', True) and v.get('monitored', True))}"
         f" / DETECTED: {len(vehicle_detections)}   BLOCKERS: {len(obstacles)}"
-        "   GREEN=verified GRAY=unverified RED=obstacle",
+        "   BLUE=drive RED=parked ORANGE=in/out WHITE=person GREEN=2-wheel",
         (12, height + 50), .48,
     )
     draw_text(
@@ -794,6 +799,7 @@ def main():
     parser = argparse.ArgumentParser(description="YOLO駐車場カメラ監視・車両追跡")
     parser.add_argument("--admin-control-dir", default="", help=argparse.SUPPRESS)
     parser.add_argument("--admin-stdin-auth", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--tracker", choices=("tracktrack","botsort","bytetrack","config"), default="tracktrack", help="通常運用の追跡方式（標準TrackTrack）")
     parser.add_argument("--config", default="config.json", help="撮影範囲とクラウド設定")
     parser.add_argument("--preview", action="store_true", help="検知範囲と状態を表示する")
     parser.add_argument("--dry-run", action="store_true", help="クラウドに書き込まず試す")
@@ -864,6 +870,12 @@ def main():
     except ImportError as ex:
         raise SystemExit("必要なライブラリがありません。python -m pip install -r requirements.txt") from ex
 
+    tracker_file = select_tracker(args.tracker, config.get("tracker_file", DEFAULT_TRACKER))
+    print("【追跡方式】" + str(tracker_file), flush=True)
+    gate = gate_settings(config.get("pedestrian_gate"))
+    people_flow = CrossingCounter(gate)
+    last_people_summary = -1e9
+    operations = config.get("pedestrian_operations", {})
     camera = None
     if video_mode:
         from video_replay import VideoReplay
@@ -890,6 +902,17 @@ def main():
     vehicle_model = YOLO(config.get("vehicle_model", "yolo11n.pt"))
     obstacle_path = config.get("obstacle_model")
     obstacle_model = YOLO(obstacle_path) if obstacle_path else None
+    # Custom vehicle-only weights may not detect people or two-wheelers.
+    def classes(model):
+        names = model.names
+        return {CLASS_ALIASES.get(str(n).lower(),str(n).lower()) for n in (names.values() if isinstance(names,dict) else names)}
+    primary_classes = classes(vehicle_model)
+    pedestrian_model = None
+    if not {"person","bicycle","motorcycle"} <= primary_classes:
+        pedestrian_model = YOLO(config.get("pedestrian_model") or "yolo11n.pt")
+        if not {"person","bicycle","motorcycle"} <= classes(pedestrian_model):
+            raise ValueError("補助モデルにはperson・bicycle・motorcycleのクラスが必要です")
+        print("【歩行者・二輪】不足クラスを補助YOLOモデルで追跡", flush=True)
     segmentation_model = None
     segmentation_settings = None
     if args.segmentation_preview:
@@ -1102,7 +1125,8 @@ def main():
                 previous_demo_phases = None
                 pending_sessions.clear()
                 last_push = 0.
-                for model in (vehicle_model, segmentation_model):
+                people_flow = CrossingCounter(gate)  # replay loop: separate trial
+                for model in (vehicle_model, segmentation_model, pedestrian_model):
                     if model is None:
                         continue
                     predictor = getattr(model, "predictor", None)
@@ -1123,7 +1147,7 @@ def main():
             vehicles, blockers = infer_frame(
                 vehicle_model, obstacle_model, frame,
                 float(config.get("tracking_confidence", 0.15)),
-                tracker_file=str(config.get("tracker_file", DEFAULT_TRACKER)),
+                tracker_file=tracker_file,
                 image_size=int(config.get("image_size", 960)),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
@@ -1138,7 +1162,7 @@ def main():
                     segmentation_results = infer_segments(
                         segmentation_model, segmentation_frame,
                         segmentation_settings, tracking=True,
-                        tracker_file=str(config.get("tracker_file", DEFAULT_TRACKER)),
+                        tracker_file=tracker_file,
                         confidence=min(.10, float(config.get("tracking_confidence", .15))),
                     )
                     vehicles = tracked_segment_detections(
@@ -1156,6 +1180,22 @@ def main():
                         vehicles, segmentation_results[0],
                         frame.shape, config["space_zones"], inside,
                     )
+            if pedestrian_model is not None:
+                # Only supply classes missing from the primary model. Do not double-count people.
+                aux_frame, _, _ = inference_frame(frame, mode=config.get("night_vision_mode", "auto"))
+                aux = pedestrian_model.track(aux_frame, persist=True, tracker=tracker_file,
+                    conf=float(config.get("tracking_confidence", .15)), imgsz=int(config.get("image_size",960)), verbose=False)[0]
+                h,w = frame.shape[:2]
+                if "person" not in primary_classes:
+                    blockers = [d for d in blockers if d.get("name") != "person"]
+                    blockers.extend(detector_boxes(aux,w,h,{"person"}))
+                # Use only missing two-wheel classes, with independent raw ID namespace.
+                extras = detector_boxes(aux,w,h,{"bicycle","motorcycle"}-primary_classes)
+                for d in extras:
+                    if d.get("track_id") is not None:
+                        d["track_id"] = -1-int(d["track_id"])
+                vehicles.extend(extras)
+                mark_vehicle_overlap(blockers,vehicles)
             now = time.monotonic()
             # Video replay uses footage timestamps for identity and motion.
             # CPU stalls do not become fake 5-second vehicle observations.
@@ -1164,6 +1204,17 @@ def main():
             # only once receives no displayed ID, and old YOLO raw IDs are
             # not exposed or uploaded as person identities.
             stable_people.update(blockers, track_now)
+            stamp = datetime.now(timezone.utc)
+            # Recorded playback counts crossings for this loop only, not business statistics.
+            open_now = business_open(operations, stamp)
+            crossings = people_flow.observe(blockers, track_now, enabled=(video_mode or open_now))
+            if crossings and not video_mode and not args.dry_run:
+                save_counts(config["facility_id"], config["camera_id"], crossings, stamp)
+            if now - last_people_summary >= 1 or crossings:
+                write_summary(control, {"configured":bool(gate),"recorded":video_mode,"dry_run":args.dry_run,
+                    "business_open":open_now,"entered":people_flow.entered,"exited":people_flow.exited,
+                    "visible":people_flow.current,"checked_at":utc_now()})
+                last_people_summary = now
             person_diagnostic_recorder.write(blockers, track_now if video_mode else now)
             if traffic_safety is not None:
                 current_traffic_safety = traffic_safety.observe(
@@ -1249,6 +1300,11 @@ def main():
             for detection in vehicles:
                 ident = detection.get("track_id")
                 detection["phase"] = phases.get(int(ident), "untracked") if ident is not None else "untracked"
+                record = tracks.vehicles.get(int(ident)) if ident is not None else None
+                detection["departing_space"] = bool(record and record.phase == "parked" and record.outside_since > 0)
+                if video_mode and ident is not None:
+                    matches = [stall.phase for stall in demo_machine.stalls.values() if stall.track_id == int(ident)]
+                    detection["recorded_display_phase"] = next((p for p in matches if p in ("exiting","parking_in","stopped")),None)
             diagnostic_recorder.write(
                 vehicles, zones, statuses, track_now,
                 video_seconds=(track_now if video_mode else None),
@@ -1257,6 +1313,7 @@ def main():
                 segmentation_diagnostic_recorder.write(vehicles, track_now)
             annotated_frame = (draw_vehicle_contours(frame, vehicles)
                                if segmentation_model is not None else frame)
+            annotated_frame = draw_gate(annotated_frame, gate, cv2)
             annotated = overlay(
                 annotated_frame, zones, statuses, vehicles, blockers,
                 phases, segmentation_preview=segmentation_model is not None,

@@ -14,11 +14,11 @@ foreach ($candidate in $candidates) {
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) { continue }
   } elseif (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
   try {
-    & $candidate -c "import cv2, ultralytics" *> $null
+    & $candidate -c "import cv2, ultralytics; from tracker_selection import select_tracker; select_tracker('tracktrack','')" *> $null
     if ($LASTEXITCODE -ne 0) { continue }
   } catch { continue }
   Write-Host "使用する研究用Python: $candidate"
   & $candidate admin_vision_server.py
   exit $LASTEXITCODE
 }
-throw "YOLOとOpenCVを利用できるPythonが見つかりません。"
+throw "TrackTrack対応のYOLOとOpenCVを利用できるPythonが見つかりません。既存の研究用環境で requirements.txt を確認してください。"

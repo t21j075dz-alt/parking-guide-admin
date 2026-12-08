@@ -17,6 +17,7 @@ import threading
 import webbrowser
 
 from admin_vision_contract import PROFILES, PROJECT_URL, map_facility, validate_ids, validate_layout, validate_profile
+from pedestrian_flow import gate_settings, daily_history
 
 VISION = Path(__file__).resolve().parent
 ROOT = VISION.parent
@@ -54,6 +55,7 @@ def register(profile, data):
                           source=-1, space_zones={}, entry_zone=[], exit_zone=[])
             for key in ("map_alignment", "calibration_capture", "initial_empty_verified_at"):
                 config.pop(key, None)
+            config.pop("pedestrian_gate",None)
             config.update(initially_confirmed_empty_uids=[], camera_verified_external=False,
                           camera_snapshots_enabled=False, public_snapshots_enabled=False)
     if config.get("publishable_key", "").startswith("ここに"):
@@ -67,7 +69,7 @@ def register(profile, data):
             raise ValueError("外付けカメラ番号を確認してください")
         kind = "camo" if profile == "camo" else "usb"
         if config.get("source") != camera or config.get("camera_kind") != kind:
-            config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[])
+            config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[], pedestrian_gate={})
             for key in ("calibration_capture", "map_alignment", "initial_empty_verified_at"):
                 config.pop(key, None)
             config["initially_confirmed_empty_uids"] = []
@@ -75,6 +77,12 @@ def register(profile, data):
     else:
         config.update(source=-1, camera_verified_external=False, camera_snapshots_enabled=False,
                       public_snapshots_enabled=False, video_demo_only=True)
+    if "gate" in data:
+        gate = data["gate"]
+        gate_settings(gate)  # validation, not a guessed gate
+        config["pedestrian_gate"] = gate if gate.get("enabled") is True else {}
+    if isinstance(data.get("operations"),dict):
+        config["pedestrian_operations"] = data["operations"]
     config["space_uids"] = ids
     config["space_zones"] = {uid: zone for uid, zone in config.get("space_zones", {}).items() if uid in ids}
     config["initially_confirmed_empty_uids"] = [uid for uid in config.get("initially_confirmed_empty_uids", []) if uid in config["space_zones"]]
@@ -121,7 +129,7 @@ def build_command(data, directory):
                 media_path(data.get("media"), IMAGES), "--output", str(directory)], None
     if mode not in ("video", "live"):
         raise ValueError("判定モードが不正です")
-    command = ["monitor.py", "--config", str(path), "--admin-control-dir", str(directory)]
+    command = ["monitor.py", "--config", str(path), "--admin-control-dir", str(directory), "--tracker", "tracktrack"]
     if mode == "video":
         command += ["--video", media_path(data.get("media"), VIDEOS)]
         if data.get("loop") is True:
@@ -210,7 +218,9 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             _, cfg = read_config(p)
                             profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
-                                           "camera":cfg.get("source"), "facility":cfg["facility_id"]}
+                                           "camera":cfg.get("source"), "facility":cfg["facility_id"],
+                                           "gate":cfg.get("pedestrian_gate") or {},
+                                           "history":daily_history(cfg["facility_id"],cfg["camera_id"]) if p in ("usb","camo") else []}
                         except (OSError, ValueError):
                             profiles[p] = {"registered":False}
                     directory = JOB["directory"]
@@ -220,7 +230,13 @@ class Handler(BaseHTTPRequestHandler):
                             approval = json.loads((directory/"approval.json").read_text(encoding="utf-8"))
                         except (OSError, ValueError):
                             pass
-                    return self.json({"approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
+                    summary = None
+                    if directory:
+                        try:
+                            summary = json.loads((directory/"pedestrian.json").read_text(encoding="utf-8"))
+                        except (OSError,ValueError):
+                            pass
+                    return self.json({"pedestrian":summary, "approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
                         "exit":JOB["exit"], "log":list(LOG), "profiles":profiles,
                         "preview":bool(directory and (directory/"preview.jpg").is_file())})
                 if path == "/api/vision/preview" and JOB["directory"]:
