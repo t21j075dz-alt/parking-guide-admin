@@ -1,0 +1,75 @@
+(() => {
+  "use strict";
+  const $=id=>document.getElementById(id);
+  const screen=$("admin-login-screen"), form=$("admin-login-form"), message=$("admin-login-message"), workspace=$("admin-mode-workspace"), content=$("admin-mode-content");
+  if(!screen||!form)return;
+  const fields=$("admin-login-fields");
+  for(const id of ["cloud-email","cloud-password"]){const node=$(id);if(node){const label=document.querySelector('label[for="'+id+'"]');if(label)fields.append(label);fields.append(node);}}
+  $("cloud-login-button").hidden=true;
+  let ready=false;
+  const sections={camera:["camera-monitor","camera-map-alignment-tools","vision-control-panel"],monitor:["vision-control-panel","live-monitor-panel","recording-demo-panel"]};
+  const nodes=new Map(), homes=new Map();
+  for(const id of new Set([...sections.camera,...sections.monitor])){
+    const node=$(id);if(!node)continue;
+    const marker=document.createComment(id+" original position");node.before(marker);nodes.set(id,node);homes.set(id,marker);
+  }
+  function locked(value){
+    document.body.dataset.adminLocked=String(value);
+    screen.hidden=!value;
+    for(const node of document.querySelectorAll("body > header,body > main,body > nav,body > .admin-facility-strip,body > #admin-mode-workspace"))node.inert=value||(node.hidden===true);
+    if(value) $("cloud-email")?.focus();
+  }
+  function setMode(next){
+    if(!["map","camera","monitor"].includes(next))return;
+    document.body.dataset.adminMode=next;
+    for(const [id,node] of nodes){homes.get(id).after(node);node.hidden=false;}
+    for(const button of document.querySelectorAll("[data-admin-mode]"))button.setAttribute("aria-pressed",String(button.dataset.adminMode===next));
+    const map=document.querySelector(".admin-layout");
+    workspace.hidden=next==="map";
+    if(map){map.hidden=next!=="map";map.inert=next!=="map";}
+    workspace.inert=next==="map";
+    if(next!=="map"){
+      $("admin-mode-title").textContent=next==="camera"?"カメラ管理":"駐車場監視";
+      $("admin-mode-description").textContent=next==="camera"?"入力設定・カメラ写真・区画校正・出入口登録":"判定の開始・停止、プレビュー、満空情報、歩行者集計";
+      for(const id of sections[next]){const node=nodes.get(id);if(node){content.append(node);node.open=true;node.hidden=false;}}
+    }
+    document.querySelector(".vision-camera-settings")?.classList.toggle("mode-monitor-settings",next==="monitor");
+  }
+  document.querySelectorAll("[data-admin-mode]").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.adminMode)));
+  document.querySelector(".admin-camera-shortcuts")?.addEventListener("click",e=>{
+    const a=e.target.closest("[data-action]")?.dataset.action;
+    if(a==="camera")setMode("camera");
+    if(a==="monitor")setMode("monitor");
+  });
+  const sync=()=>{message.textContent=$("cloud-sync-status")?.textContent||"";if(!state.remoteAccessToken&&getRemoteConfig().enabled){ready=false;locked(true);}else if(ready)locked(false);};
+  new MutationObserver(sync).observe($("cloud-sync-status"),{childList:true,subtree:true,characterData:true});
+  document.addEventListener("parking:admin-auth",()=>{ready=!!state.remoteAccessToken;locked(!ready&&getRemoteConfig().enabled);sync();});
+  form.addEventListener("submit",async e=>{
+    e.preventDefault();$("admin-login-submit").disabled=true;
+    try{await remoteLogin();}finally{$("admin-login-submit").disabled=false;sync();}
+  });
+  async function logout(){
+    if(!confirm("ログアウトしますか？実行中の判定は停止を要求します。"))return;
+    if(window.ParkingLocalVision)try{await window.ParkingLocalVision.stop();}catch(e){alert("判定停止を確認できません。停止してからログアウトしてください。");return;}
+    const c=getRemoteConfig(),token=state.remoteAccessToken;
+    remoteLogout();
+    if(token)fetch(c.url+"/auth/v1/logout?scope=local",{method:"POST",headers:{apikey:c.publishableKey,Authorization:"Bearer "+token}}).catch(()=>{});
+  }
+  $("admin-session-logout").addEventListener("click",logout);
+  $("admin-transfer-open").addEventListener("click",()=>{$("admin-transfer-dialog").showModal();$("admin-transfer-download").disabled=!window.ParkingLocalVision;$("admin-transfer-status").textContent=window.ParkingLocalVision?"":"研究PCのローカル版から判定環境ZIPを作成できます。";});
+  $("admin-transfer-close").addEventListener("click",()=>$("admin-transfer-dialog").close());
+  $("admin-transfer-download").addEventListener("click",async()=>{
+    const b=$("admin-transfer-download"),m=$("admin-transfer-status");b.disabled=true;m.textContent="判定環境をまとめています…";
+    try{const blob=await window.ParkingLocalVision.download();const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="parking-research-transfer.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);m.textContent="ZIPを作成しました。移行チェックリストを確認してください。";}catch(e){m.textContent=e.message;}finally{b.disabled=false;}
+  });
+  (async()=>{
+    setMode("map");
+    if(!getRemoteConfig().enabled){ready=true;locked(false);return;}
+    locked(true);
+    if(state.remoteAccessToken){
+      try{if(await checkAdminPermission(state.remoteAccessToken)){await loadRemoteLayouts();ready=true;locked(false);}else remoteLogout();}catch{remoteLogout();}
+    }
+    sync();
+    setInterval(async()=>{if(ready&&state.remoteAccessToken){await refreshAdminAccess();sync();}},30000);
+  })();
+})();
