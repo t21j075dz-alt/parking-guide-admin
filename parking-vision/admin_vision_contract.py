@@ -65,16 +65,16 @@ def verify_cloud_layout(writer, config):
     validate_layout(config, [o["uid"] for o in layout.get("objects", [])
                             if o.get("objectType") == "parkingSpace" and o.get("cameraCoverage") != "outside"])
 
-def write_preview(directory, image, cv2):
+def write_preview(directory, image, cv2, filename="preview.jpg"):
     h, w = image.shape[:2]
     if w > 1280:
         image = cv2.resize(image, (1280, max(1, round(h * 1280 / w))))
     ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
     if ok:
-        temp = Path(directory) / "preview.tmp"
+        temp = Path(directory) / (filename + ".tmp")
         temp.write_bytes(data.tobytes())
         try:
-            os.replace(temp, Path(directory) / "preview.jpg")
+            os.replace(temp, Path(directory) / filename)
             return True
         except PermissionError:
             # Windows may have the previous preview open for a read.

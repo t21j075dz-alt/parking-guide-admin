@@ -1337,6 +1337,7 @@ def main():
             if control is not None and time.monotonic() - last_preview >= 1:
                 from admin_vision_contract import write_preview
                 write_preview(control, annotated, cv2)
+                write_preview(control, frame, cv2, "gate-preview.jpg")
                 last_preview = time.monotonic()
             should_send = changed or now - last_push >= 5 or (bool(pending_sessions) and now - last_push >= 1)
             if should_send:

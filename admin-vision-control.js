@@ -7,6 +7,7 @@
     return;
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
+  let gatePhotoUrl = "", gateStep = 0, gatePhotoReady = false, gatePhotoProfile = "";
   const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
   async function api(action, body) {
     const response = await fetch("/api/vision/" + action, {
@@ -36,11 +37,18 @@
     for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
     $("stop").disabled = !running || busy;
     $("approve").disabled = busy || !approvalId;
+    $("gate-photo").disabled = busy || !gatePhotoReady;
   }
   async function refresh() {
     const status = await api("status");
     running = status.running;
     profiles = status.profiles;
+    gatePhotoReady = status.gate_preview && status.profile === $("profile").value;
+    if (gatePhotoProfile && gatePhotoProfile !== $("profile").value) {
+      $("gate-image").hidden = true;
+      $("gate-image").style.display = "none";
+      gatePhotoProfile = "";
+    }
     const p = profiles[$("profile").value];
     const people = status.profile === $("profile").value ? status.pedestrian : null;
     $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : !people.persistent ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
@@ -93,6 +101,27 @@
     }
     return {enabled:true,a:pair("gate-a"),b:pair("gate-b"),inside:pair("gate-inside")};
   }
+  $("gate-photo").addEventListener("click",async()=>{
+    try {
+      const r=await fetch("/api/vision/gate-preview",{headers:{"X-Parking-Admin":token},cache:"no-store",signal:AbortSignal.timeout(5000)});
+      if(!r.ok) throw new Error("元映像がありません");
+      const next=URL.createObjectURL(await r.blob());
+      if(gatePhotoUrl) URL.revokeObjectURL(gatePhotoUrl);
+      gatePhotoUrl=next; gateStep=0; gatePhotoProfile=$("profile").value;
+      $("gate-image").src=next; $("gate-image").hidden=false; $("gate-image").style.display="block";
+      $("gate-guide").textContent="1/3：出入口ラインの始点をクリック";
+    } catch(e) { $("gate-guide").textContent=e.message; }
+  });
+  $("gate-image").addEventListener("click",event=>{
+    if(gateStep>=3 || !gatePhotoProfile || gatePhotoProfile!==$("profile").value) return;
+    const rect=$("gate-image").getBoundingClientRect();
+    if(!rect.width || !rect.height) return;
+    const coord=[(event.clientX-rect.left)/rect.width,(event.clientY-rect.top)/rect.height].map(x=>Math.max(0,Math.min(1,x)).toFixed(5));
+    $("gate-"+["a","b","inside"][gateStep]).value=coord.join(",");
+    gateStep++;
+    $("gate-guide").textContent=["","2/3：ライン終点をクリック","3/3：施設内側の点をクリック","3点登録済み：停止後に「出入口と営業時間を登録」を押してください"][gateStep];
+    if(gateStep===3) $("gate-enabled").checked=true;
+  });
   $("gate-load").addEventListener("click",()=>{
     const g=profiles[$("profile").value]?.gate || {};
     $("gate-enabled").checked=g.enabled===true;

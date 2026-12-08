@@ -244,10 +244,12 @@ class Handler(BaseHTTPRequestHandler):
                             pass
                     return self.json({"pedestrian":summary, "approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
                         "exit":JOB["exit"], "log":list(LOG), "profiles":profiles,
-                        "preview":bool(directory and (directory/"preview.jpg").is_file())})
-                if path == "/api/vision/preview" and JOB["directory"]:
+                        "preview":bool(directory and (directory/"preview.jpg").is_file()),
+                        "gate_preview":bool(directory and (directory/"gate-preview.jpg").is_file())})
+                if path in ("/api/vision/preview","/api/vision/gate-preview") and JOB["directory"]:
                     try:
-                        return self.send_bytes(200, (JOB["directory"]/"preview.jpg").read_bytes(), "image/jpeg")
+                        filename = "gate-preview.jpg" if path.endswith("/gate-preview") else "preview.jpg"
+                        return self.send_bytes(200, (JOB["directory"]/filename).read_bytes(), "image/jpeg")
                     except OSError:
                         pass
             return self.json({"error":"データなし"}, 404)

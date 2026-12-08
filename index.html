@@ -111,6 +111,9 @@
 <label>ライン始点 x,y<input id="vision-gate-a" type="text" placeholder="0.2,0.5"></label>
 <label>ライン終点 x,y<input id="vision-gate-b" type="text" placeholder="0.8,0.5"></label>
 <label>施設内側の点 x,y<input id="vision-gate-inside" type="text" placeholder="0.5,0.7"></label>
+<button type="button" id="vision-gate-photo" disabled>元映像で出入口の3点を指定</button>
+<p id="vision-gate-guide" role="status" class="muted">一度テスト判定を開始すると元映像を取得できます。停止後に保存してください。</p>
+<img id="vision-gate-image" alt="出入口位置登録用の元映像" hidden style="width:100%;height:auto;cursor:crosshair">
 <button type="button" id="vision-gate-load">保存済みの出入口設定を読み込む</button>
 <button type="button" id="vision-gate-save">出入口と営業時間を登録</button>
 <p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
