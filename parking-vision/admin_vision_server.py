@@ -50,9 +50,12 @@ def verify_operator(token):
     return ok
 
 def write_job_token(directory, token):
-    temp=directory/"access.tmp"
-    temp.write_text(token,encoding="utf-8")
-    os.replace(temp,directory/"access.token")
+    current=directory/"access.token"
+    if not current.exists() or current.read_text(encoding="utf-8")!=token:
+        temp=directory/"access.tmp"
+        temp.write_text(token,encoding="utf-8")
+        os.replace(temp,current)
+    (directory/"heartbeat").touch()
 LOCK = threading.RLock()
 LOG = deque(maxlen=100)
 WORK = Path(tempfile.mkdtemp(prefix="parking-admin-"))

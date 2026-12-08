@@ -28,3 +28,10 @@ body[data-admin-locked="true"] > :not(#admin-login-screen):not(script):not(style
 .admin-transfer-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
 .admin-transfer-grid section{border:1px solid #8793a350;padding:16px;border-radius:12px}
 @media(max-width:600px){.admin-mode-tabs{flex-basis:100%}.admin-mode-tabs button{flex:1;padding:8px}.admin-login-card{padding:24px}}
+
+body.admin-layout-ready #admin-mode-nav{flex:0 0 auto}
+body.admin-layout-ready #admin-mode-workspace{flex:1 1 auto;min-height:0;overflow:auto}
+body[data-admin-mode="map"] .mode-map-secondary{display:none!important}
+body[data-admin-mode="camera"] .topbar #undo-button,body[data-admin-mode="camera"] .topbar #redo-button,body[data-admin-mode="camera"] .topbar #save-button,body[data-admin-mode="monitor"] .topbar #undo-button,body[data-admin-mode="monitor"] .topbar #redo-button,body[data-admin-mode="monitor"] .topbar #save-button{display:none}
+.vision-people-summary{border:1px solid var(--border,#cbd5e1);border-radius:10px;padding:12px;margin:12px 0}
+body[data-admin-mode="camera"] .vision-people-summary{display:none}

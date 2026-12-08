@@ -20,6 +20,13 @@ def build_bundle(root,vision,work):
     try:
         with zipfile.ZipFile(path,"w",zipfile.ZIP_DEFLATED,compresslevel=3) as z:
             for name in files:
+                relative=Path(name)
+                if relative.is_absolute() or ".." in relative.parts or any(part in (".git",".venv","recordings","reports","dataset") for part in relative.parts):
+                    raise ValueError("移行対象のソース一覧が不正です")
+                if relative.suffix.lower() not in (".js",".css",".html",".json",".py",".ps1",".cmd",".sql",".md",".txt",".yaml",".yml",".ts") and relative.name!=".gitignore":
+                    raise ValueError("移行対象外のファイル形式です")
+                if relative.name.startswith("config") and relative.name!="config.example.json":
+                    raise ValueError("個別設定はサニタイズして出力します")
                 p=root/name
                 if not p.is_file() or p.is_symlink() or not p.resolve().is_relative_to(root.resolve()):
                     descriptor["missing_source"].append(name);continue

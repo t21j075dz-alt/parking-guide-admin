@@ -858,7 +858,12 @@ def main():
     if args.admin_stdin_auth and control is None:
         raise ValueError("管理画面経由の起動が必要です")
     def stop_requested():
-        return control is not None and (control / "stop").exists()
+        if control is None: return False
+        if (control / "stop").exists(): return True
+        if args.admin_browser_auth:
+            try: return time.time() - (control/"heartbeat").stat().st_mtime > 180
+            except OSError: return True
+        return False
     last_preview = 0.0
     last_readback = -1e9
     from video_demo_support import (

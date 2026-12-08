@@ -43,6 +43,8 @@ class AdminVisionServerTests(unittest.TestCase):
         code, body = self.request("GET","/api/vision/session")
         self.assertEqual(code,200)
         token = json.loads(body)["token"]
+        self.assertEqual(self.request("GET","/api/vision/status",{"X-Parking-Admin":token})[0],403)
+        self.assertEqual(self.request("GET","/api/vision/bundle",{"X-Parking-Admin":token,"Authorization":"Bearer non-admin"})[0],403)
         headers = {"X-Parking-Admin":token,"Authorization":"Bearer test-admin-access","Content-Type":"application/json","Origin":"http://wrong.example"}
         self.assertEqual(self.request("POST","/api/vision/stop",headers,"{}")[0],403)
         headers["Origin"] = self.origin

@@ -3516,9 +3516,10 @@ async function remoteLogin() {
     }
     elements.cloudPassword.value = "";
     updateCloudStatus("ログインしました。クラウドデータを読み込んでいます。");
-    await loadRemoteLayouts();
+    const loaded=await loadRemoteLayouts();
     if (sessionRevision !== state.remoteSessionRevision) return;
-    document.dispatchEvent(new Event("parking:admin-auth"));
+    if(!loaded){remoteLogout();updateCloudStatus("認証は成功しましたが、クラウドの初期読込に失敗しました。接続を確認して再ログインしてください。");return;}
+    document.dispatchEvent?.(new Event("parking:admin-auth"));
     // 管理者ログインが確認できた時点で全施設・既存店舗の音声を生成待ちへ登録。
     void window.ParkingAdminVoice?.requestBackfill?.();
   } catch {
@@ -3665,9 +3666,13 @@ async function loadRemoteLayouts() {
       updateCloudStatus("読み込み中に編集されたため反映を中止しました。編集を保存してから再読込してください。");
       return;
     }
+    // Keep a recovery snapshot before replacing any locally edited map.
+    try { if(Object.keys(state.layouts).length) localStorage.setItem("parkingAdminBeforeCloudLoad",JSON.stringify(state.layouts)); } catch {}
     rows.forEach((row) => {
       if (row?.facility_id && row.layout_data && Array.isArray(row.layout_data.objects)) {
-        state.layouts[row.facility_id] = row.layout_data;
+        const local=state.layouts[row.facility_id];
+        const privateMap=state.facilities.find(item=>item.id===row.facility_id)?.requiresLocalCalibration;
+        state.layouts[row.facility_id] = privateMap && local?.background && !row.layout_data.background ? {...row.layout_data,background:local.background} : row.layout_data;
       }
     });
     ensureLayout(state.facilityId);
@@ -3676,6 +3681,7 @@ async function loadRemoteLayouts() {
     persistLocalLayouts();
     render();
     updateCloudStatus(`クラウドから${rows.length}件読み込みました。`);
+    return true;
   } catch {
     if (sessionRevision === state.remoteSessionRevision) {
       updateCloudStatus("クラウドから読み込めませんでした。接続とレイアウトデータを確認してください。");
@@ -3707,7 +3713,7 @@ function remoteLogout() {
   state.remoteSyncTimers.clear();
   try { sessionStorage.removeItem("parkingAdminRemoteToken"); } catch {}
   updateCloudStatus("クラウドからログアウトしました。端末内の編集データは残っています。");
-  document.dispatchEvent(new Event("parking:admin-auth"));
+  document.dispatchEvent?.(new Event("parking:admin-auth"));
 }
 
 

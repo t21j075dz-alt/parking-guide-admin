@@ -33,7 +33,9 @@
       $("admin-mode-description").textContent=next==="camera"?"入力設定・カメラ写真・区画校正・出入口登録":"判定の開始・停止、プレビュー、満空情報、歩行者集計";
       for(const id of sections[next]){const node=nodes.get(id);if(node){content.append(node);node.open=true;node.hidden=false;}}
     }
-    document.querySelector(".vision-camera-settings")?.classList.toggle("mode-monitor-settings",next==="monitor");
+    document.querySelectorAll(".vision-camera-settings").forEach(node=>node.classList.toggle("mode-monitor-settings",next==="monitor"));
+    const q=$("admin-tool-search");if(q){q.value="";q.dispatchEvent(new Event("input"));}
+    for(const [id,node] of nodes) node.classList.toggle("mode-map-secondary",next==="map");
   }
   document.querySelectorAll("[data-admin-mode]").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.adminMode)));
   document.querySelector(".admin-camera-shortcuts")?.addEventListener("click",e=>{
@@ -58,6 +60,7 @@
   $("admin-session-logout").addEventListener("click",logout);
   $("admin-transfer-open").addEventListener("click",()=>{$("admin-transfer-dialog").showModal();$("admin-transfer-download").disabled=!window.ParkingLocalVision;$("admin-transfer-status").textContent=window.ParkingLocalVision?"":"研究PCのローカル版から判定環境ZIPを作成できます。";});
   $("admin-transfer-close").addEventListener("click",()=>$("admin-transfer-dialog").close());
+  $("admin-transfer-map-backup").addEventListener("click",()=>{try{const raw=localStorage.getItem("parkingAdminBeforeCloudLoad");if(!raw)throw Error("同期前の端末バックアップはありません");const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="parking-layout-before-cloud-load.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){$("admin-transfer-status").textContent=e.message;}});
   $("admin-transfer-download").addEventListener("click",async()=>{
     const b=$("admin-transfer-download"),m=$("admin-transfer-status");b.disabled=true;m.textContent="判定環境をまとめています…";
     try{const blob=await window.ParkingLocalVision.download();const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="parking-research-transfer.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);m.textContent="ZIPを作成しました。移行チェックリストを確認してください。";}catch(e){m.textContent=e.message;}finally{b.disabled=false;}
@@ -67,9 +70,9 @@
     if(!getRemoteConfig().enabled){ready=true;locked(false);return;}
     locked(true);
     if(state.remoteAccessToken){
-      try{if(await checkAdminPermission(state.remoteAccessToken)){await loadRemoteLayouts();ready=true;locked(false);}else remoteLogout();}catch{remoteLogout();}
+      try{if(await checkAdminPermission(state.remoteAccessToken)&&await loadRemoteLayouts()){ready=true;locked(false);}else {remoteLogout();updateCloudStatus("認証または初期読込を確認できませんでした。再ログインしてください。");}}catch{remoteLogout();}
     }
     sync();
-    setInterval(async()=>{if(ready&&state.remoteAccessToken){await refreshAdminAccess();sync();}},30000);
+    setInterval(async()=>{if(ready&&state.remoteAccessToken){try{if(!state.remoteRefreshToken&&!await checkAdminPermission(state.remoteAccessToken)){remoteLogout();}else await refreshAdminAccess();}catch{}sync();}},30000);
   })();
 })();

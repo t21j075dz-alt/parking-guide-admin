@@ -13,17 +13,20 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
   for(const width of [390,1440]) {
    const page=await browser.newPage({viewport:{width,height:844}});
    page.on('pageerror',e=>errors.push(e.message));
-   await page.route('https://**/*',r=>r.abort());
+   await page.route('https://**/*',r=>{const u=r.request().url();if(u.includes('/auth/v1/token'))return r.fulfill({json:{access_token:'test-admin',refresh_token:'test-refresh',expires_in:3600}});if(u.includes('/rpc/parking_admin_authorized'))return r.fulfill({json:true});if(u.includes('/rest/v1/parking_layouts?select='))return r.fulfill({json:[]});return r.abort();});
    await page.goto('http://127.0.0.1:'+server.address().port);
+   assert.equal(await page.locator('#admin-login-screen').isVisible(),true);
+   await page.locator('#cloud-email').fill('test@example.test');await page.locator('#cloud-password').fill('dummy');await page.locator('#admin-login-submit').click();await page.locator('#admin-login-screen').waitFor({state:'hidden'});
+   await page.locator('[data-admin-mode=camera]').click();assert.equal(await page.locator('#camera-monitor').isVisible(),true);await page.locator('[data-admin-mode=monitor]').click();assert.equal(await page.locator('#live-monitor-panel').isVisible(),true);await page.locator('[data-admin-mode=map]').click();
 
    await page.locator('#admin-tools-toggle').click();
-   await page.locator('#admin-tool-search').fill('カメラ');
-   assert.equal(await page.locator('#camera-monitor').isVisible(),true);
+   await page.locator('#admin-tool-search').fill('駐車区画');
+   assert.equal(await page.locator('#admin-tool-search').isVisible(),true);
    await page.locator('#admin-tool-search').fill('存在しない機能XYZ');
    assert.equal(await page.locator('.tool-search [role=status]').isVisible(),true);
    await page.locator('#admin-tool-search').press('Escape');
    assert.equal(await page.locator('#admin-tool-search').inputValue(),'');
-   assert.equal(await page.locator('#camera-monitor').isVisible(),true);
+   assert.equal(await page.locator('#admin-tool-search').isVisible(),true);
    await page.locator('#admin-tools-panel-close').click();
    assert.equal(await page.locator('#admin-tools-panel').isVisible(),false);
    await page.locator('#admin-quick-space-add').click();

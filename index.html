@@ -123,13 +123,14 @@
 <button type="button" id="vision-gate-load">保存済みの出入口設定を読み込む</button>
 <button type="button" id="vision-gate-save">出入口と営業時間を登録</button>
 <p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
-<label class="check-row"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label>
-<p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p>
 </fieldset>
+</div>
 <label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
+<div class="vision-camera-settings">
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
 </div>
+<section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p></section>
 <label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
 <label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
 <label class="check-row"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
@@ -599,6 +600,6 @@
     <p>JSONの保存だけではYOLOの監視設定・利用者アプリに反映しません。実映像への重ね合わせ確認が必要です。</p>
   </details>
 </dialog>
-<dialog id="admin-transfer-dialog" aria-labelledby="admin-transfer-title"><div class="admin-mode-heading"><h2 id="admin-transfer-title">PC移行・必要ファイルのダウンロード</h2><button type="button" id="admin-transfer-close">閉じる</button></div><p>新しいPCでも同じ管理者IDでログインすると、クラウド上のマップが読み込まれます。</p><div class="admin-transfer-grid"><section><h3>アプリ一式（ソースコード）</h3><p>管理者アプリ、YOLO処理、設定例、依存関係、起動手順。</p><a href="https://github.com/t21j075dz-alt/parking-guide-admin/archive/refs/heads/feature/admin-vision-control-20261208.zip" target="_blank" rel="noopener">開発版ソースZIP</a></section><section><h3>現在の研究PCの判定環境</h3><p>登録済み設定・検出モデル・アプリ・移行手順をZIPにまとめます。パスワード、認証トークン、元動画、写真、個人情報を含む記録は除外します。</p><button type="button" id="admin-transfer-download">判定環境ZIPを作成・ダウンロード</button><p id="admin-transfer-status" role="status"></p></section></div><p>移行先ではPython環境を再構築し、カメラ番号・画角・動画ファイルのパスを確認してください。ZIPは公開しないでください。</p></dialog>
+<dialog id="admin-transfer-dialog" aria-labelledby="admin-transfer-title"><div class="admin-mode-heading"><h2 id="admin-transfer-title">PC移行・必要ファイルのダウンロード</h2><button type="button" id="admin-transfer-close">閉じる</button></div><p>新しいPCでも同じ管理者IDでログインすると、クラウド上のマップが読み込まれます。</p><div class="admin-transfer-grid"><section><h3>アプリ一式（ソースコード）</h3><p>管理者アプリ、YOLO処理、設定例、依存関係、起動手順。</p><a href="https://github.com/t21j075dz-alt/parking-guide-admin/archive/refs/heads/feature/admin-vision-control-20261208.zip" target="_blank" rel="noopener">開発版ソースZIP</a></section><section><h3>現在の研究PCの判定環境</h3><p>登録済み設定・検出モデル・アプリ・移行手順をZIPにまとめます。パスワード、認証トークン、元動画、写真、個人情報を含む記録は除外します。</p><button type="button" id="admin-transfer-download">判定環境ZIPを作成・ダウンロード</button><button type="button" id="admin-transfer-map-backup">初回同期前の端末マップを保存</button><p id="admin-transfer-status" role="status"></p></section></div><p>移行先ではPython環境を再構築し、カメラ番号・画角・動画ファイルのパスを確認してください。ZIPは公開しないでください。</p></dialog>
 </body>
 </html>
