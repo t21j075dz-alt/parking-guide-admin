@@ -57,6 +57,7 @@
         approvalId = nextApproval?.id || null;
       }
     } else {
+      approvalId = null;
       $("preview").hidden = true;
       $("preview").removeAttribute("src");
       if (previewUrl) URL.revokeObjectURL(previewUrl);

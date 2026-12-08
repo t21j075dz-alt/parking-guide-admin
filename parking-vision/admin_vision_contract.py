@@ -75,9 +75,11 @@ def write_preview(directory, image, cv2):
         temp.write_bytes(data.tobytes())
         try:
             os.replace(temp, Path(directory) / "preview.jpg")
+            return True
         except PermissionError:
             # Windows may have the previous preview open for a read.
-            pass
+            return False
+    return False
 
 
 def compare_saved_rows(expected, actual):
@@ -114,7 +116,13 @@ def approve_preview(control, view, cv2, description):
     import time
     directory = Path(control)
     key = secrets.token_hex(12)
-    write_preview(directory, view, cv2)
+    # Do not allow approval of an older frame if JPEG generation/replacement fails.
+    for _ in range(10):
+        if write_preview(directory, view, cv2):
+            break
+        time.sleep(.05)
+    else:
+        raise ValueError("確認用の映像を表示できません。録画を開始しません")
     approval = directory / "approval.json"
     pending = directory / "approval.tmp"
     pending.write_text(json.dumps({"id": key, "description": description}, ensure_ascii=False), encoding="utf-8")
