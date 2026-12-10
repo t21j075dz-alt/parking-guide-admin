@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = "Stop"
+﻿param([switch]$InstallDrive)
+$ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $candidates = @(
   (Join-Path $env:USERPROFILE "parking-yolo-home\.venv-gpu\Scripts\python.exe"),
@@ -18,6 +19,10 @@ foreach ($candidate in $candidates) {
     if ($LASTEXITCODE -ne 0) { continue }
   } catch { continue }
   Write-Host "使用する研究用Python: $candidate"
+  if ($InstallDrive) {
+    & $candidate -m pip install -r requirements-drive.txt
+    if ($LASTEXITCODE -ne 0) { throw "Google Drive用ライブラリのインストールに失敗しました。" }
+  }
   & $candidate admin_vision_server.py
   exit $LASTEXITCODE
 }
