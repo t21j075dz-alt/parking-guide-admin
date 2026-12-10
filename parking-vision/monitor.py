@@ -25,7 +25,7 @@ from camera_recording import RecordingCamera, open_camera
 from camera_profiles import capture_preferences, assert_calibrated_view, fit_preview_dimensions
 from yolo_visual_recording import YoloVisualRecorder
 from camera_snapshots import SnapshotPublisher
-from stable_ids import StableIdMatcher
+from stable_ids import StableIdMatcher, FOUR_WHEEL
 from vehicle_segmentation import (
     attach_vehicle_contours, draw_vehicle_contours, best_visible_bbox,
     tracked_segment_detections, SegmentationDiagnosticRecorder,
@@ -36,6 +36,7 @@ from person_stability import PersonIdStabilizer
 from traffic_safety import CrowdSafetyMonitor
 from person_diagnostics import PersonDiagnosticRecorder
 from vehicle_zone import annotate_vehicle_zones, is_monitored_vehicle
+from parking_scope import validate_scope, in_scope, counted_vehicle, quality_image_size, inference_crop
 from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
@@ -123,6 +124,8 @@ def load_config(path: str) -> dict:
             if ordered != polygon:
                 print(f"【区画座標の補正】{uid} の4点を正しい周回順に整えました（元ファイルは維持）")
             zones[uid] = ordered
+    validate_scope(content.get("parking_monitor_polygon"),zones)
+    quality_image_size(content)
     for warning in audit_zones(zones):
         print(f"【区画の位置に注意】{warning}")
     for name in ("entry_zone", "exit_zone", "safety_monitor_zone"):
@@ -523,7 +526,7 @@ class SupabaseWriter:
         )
 
 
-def detector_boxes(result, width: int, height: int, allowed: set[str]) -> list[dict]:
+def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0,0)) -> list[dict]:
     output = []
     if not result or result.boxes is None:
         return output
@@ -539,6 +542,9 @@ def detector_boxes(result, width: int, height: int, allowed: set[str]) -> list[d
         if name not in allowed:
             continue
         x1, y1, x2, y2 = bbox
+        x1,x2=x1+offset[0],x2+offset[0]
+        y1,y2=y1+offset[1],y2+offset[1]
+        bbox=[x1,y1,x2,y2]
         # 下辺中央を車両が地面に接している位置の近似として用いる。
         point = (min(1., max(0., (x1 + x2) / (2 * width))),
                  min(1., max(0., y2 / height)))
@@ -630,6 +636,9 @@ def classify_spaces(vehicles: list[dict], blockers: list[dict], zones: dict,
         is_parked = (parked_track_ids is None or
                      raw_id is not None and int(raw_id) in parked_track_ids)
         confirmed = vehicle.get("confirmed_parked_space")
+        if vehicle.get("in_count_area") is False:
+            uncertain.update(touched)
+            continue
         chosen = candidate or confirmed
         if is_parked and chosen:
             occupied.add(chosen)
@@ -653,20 +662,26 @@ def classify_spaces(vehicles: list[dict], blockers: list[dict], zones: dict,
 def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
                 tracker_file: str = DEFAULT_TRACKER, image_size: int = 960,
                 occupancy_confidence: float = 0.35,
-                night_vision_mode: str = "auto"):
+                night_vision_mode: str = "auto", crop=None):
     """モデルが使えるか確認し、車体底面判定で追跡する。"""
     height, width = frame.shape[:2]
     model_frame, _, _ = inference_frame(frame, mode=night_vision_mode)
+    offset=(0,0)
+    model_input=model_frame
+    if crop:
+        x1,y1,x2,y2=crop
+        model_input=model_frame[y1:y2,x1:x2]
+        offset=(x1,y1)
     results = vehicle_model.track(
-        model_frame, persist=True, tracker=tracker_file, conf=confidence,
+        model_input, persist=True, tracker=tracker_file, conf=confidence,
         imgsz=image_size, verbose=False,
     )
-    vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES)
+    vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES,offset)
     # Only the bottom of the vehicle detection box decides stall location.
     # Untrained Hough wheel-circle estimates are not executed.
     # 追跡器には低確信度の検出も渡すが、占有判定には最低限の信頼を求める。
     # IDの連続性向上のため、検出した車両そのものはここでは除外しない。
-    blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES)
+    blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES,offset)
                 if d["confidence"] >= occupancy_confidence]
     if obstacle_model:
         results_extra = obstacle_model.predict(model_frame, conf=confidence, verbose=False)
@@ -677,7 +692,7 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
 
 
 def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
-            segmentation_preview=False, segmentation_tracking=False):
+            segmentation_preview=False, segmentation_tracking=False, parking_polygon=None):
     """YOLOの認識結果を、研究発表で見返せる映像に描画する。
 
     検出の囲み・クラス名・信頼度・追跡ID・駐車状態を必ず区別する。
@@ -725,7 +740,11 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         else:
             draw_text(f"{uid}: {state}", points[0], .58, color, 2)
 
+    if parking_polygon:
+        boundary=[(round(x*width),round(y*height)) for x,y in parking_polygon]
+        for a,b in zip(boundary,boundary[1:]+boundary[:1]):cv2.line(view,a,b,(255,210,0),2,cv2.LINE_AA)
     for detection in vehicle_detections + obstacles:
+        if detection.get("in_count_area") is False: continue
         # Correct ONLY the drawn tracking box. All state calculations retain
         # the original YOLO detector bbox and bottom-footprint logic.
         bbox = detection.get("display_bbox") or detection.get("bbox")
@@ -753,7 +772,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         elif is_obstacle:
             track_label = ""  # traffic cones / carts do not have person IDs
         else:
-            track_label = ("V" + str(ident)) if ident is not None else ("RAW" + str(detection["ignored_raw_track_id"]) if detection.get("ignored_raw_track_id") is not None else "ID?")
+            track_label = ("V" + str(ident)) if ident is not None else "ID:CHECKING"
         confidence = detection.get("confidence")
         value = f"{float(confidence):.2f}" if confidence is not None else "-"
         detected_name = detection.get('name', 'object')
@@ -788,8 +807,8 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
     draw_text(f"YOLO ANALYSIS AT {stamp}", (12, height + 25), .58, (255, 255, 255), 2)
     draw_text(
-        f"VEHICLES VERIFIED: {sum(1 for v in vehicle_detections if v.get('night_verified', True) and v.get('monitored', True))}"
-        f" / DETECTED: {len(vehicle_detections)}   BLOCKERS: {len(obstacles)}"
+        (f"IMAGE CAR CANDIDATES: {sum(1 for v in vehicle_detections if v.get('static_image') and v.get('in_count_area',True) and v.get('name') in FOUR_WHEEL)}" if any(v.get("static_image") for v in vehicle_detections) else f"CARS IN AREA: {sum(counted_vehicle(v) for v in vehicle_detections)}") +
+        f" / CHECKING: {sum(1 for v in vehicle_detections if not v.get('static_image') and v.get('in_count_area',True) and v.get('name') in FOUR_WHEEL and not counted_vehicle(v))}   BLOCKERS: {sum(1 for b in obstacles if b.get('in_count_area',True))}"
         "   BLUE=drive RED=parked ORANGE=in/out WHITE=person GREEN=2-wheel",
         (12, height + 50), .48,
     )
@@ -980,6 +999,8 @@ def main():
             verify_cloud_layout(writer, config)
 
     zones = config["space_zones"]
+    parking_polygon=validate_scope(config.get("parking_monitor_polygon"),zones)
+    print(f"【検出精度】{quality_image_size(config)}px / 監視範囲={'明示登録' if parking_polygon else '登録区画のみ'} / IDは3回・0.4秒以上の連続確認")
     initial_empty_deadline = None
     if config.get("initial_empty_verified_at"):
         try:
@@ -1029,7 +1050,7 @@ def main():
         snapshots = RecordedSnapshotPublisher(writer, config)
     else:
         snapshots = None if video_mode else SnapshotPublisher(writer, config)
-    stable_ids = StableIdMatcher(max_missing=float(config.get("reid_window_seconds", 12)))
+    stable_ids = StableIdMatcher(max_missing=float(config.get("reid_window_seconds", 12)), confirm_observations=3, confirm_seconds=.4, new_confidence=.35)
     box_smoother = DisplayBoxSmoother() if args.segmentation_tracking else None
     stable_people = PersonIdStabilizer(visible_seconds=1.0)
     traffic_safety = CrowdSafetyMonitor(
@@ -1145,7 +1166,7 @@ def main():
                 tracks = VehicleTracker(config["facility_id"], config["camera_id"],
                                         float(config.get("park_seconds", 5)),
                                         lost_seconds=float(config.get("reid_window_seconds", 12)))
-                stable_ids = StableIdMatcher(max_missing=float(config.get("reid_window_seconds", 12)))
+                stable_ids = StableIdMatcher(max_missing=float(config.get("reid_window_seconds", 12)), confirm_observations=3, confirm_seconds=.4, new_confidence=.35)
                 stable_people = PersonIdStabilizer(visible_seconds=1.0)
                 night_evidence = NightVehicleEvidenceGate(
                     lifetime_seconds=float(config.get("reid_window_seconds", 12)))
@@ -1176,9 +1197,10 @@ def main():
                 vehicle_model, obstacle_model, frame,
                 float(config.get("tracking_confidence", 0.15)),
                 tracker_file=tracker_file,
-                image_size=int(config.get("image_size", 960)),
+                image_size=quality_image_size(config),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
+                crop=inference_crop(config,frame.shape),
             )
             if segmentation_model is not None:
                 segmentation_frame, _, _ = inference_frame(
@@ -1212,7 +1234,7 @@ def main():
                 # Only supply classes missing from the primary model. Do not double-count people.
                 aux_frame, _, _ = inference_frame(frame, mode=config.get("night_vision_mode", "auto"))
                 aux = pedestrian_model.track(aux_frame, persist=True, tracker=tracker_file,
-                    conf=float(config.get("tracking_confidence", .15)), imgsz=int(config.get("image_size",960)), verbose=False)[0]
+                    conf=float(config.get("tracking_confidence", .15)), imgsz=quality_image_size(config), verbose=False)[0]
                 h,w = frame.shape[:2]
                 if "person" not in primary_classes:
                     blockers = [d for d in blockers if d.get("name") != "person"]
@@ -1256,9 +1278,16 @@ def main():
             monitored_raw = []
             ignored = []
             for vehicle in vehicles:
-                relevant = (nikko_replay or is_monitored_vehicle(
+                scoped = in_scope(vehicle,zones,parking_polygon)
+                vehicle["in_count_area"] = scoped
+                vehicle["id_eligible"] = scoped
+                if not scoped:
+                    vehicle["zone_candidate"]=None
+                    # Keep touched zones as uncertain evidence, not an occupied claim.
+                # Keep nearby approach/departure evidence internally, never count it.
+                relevant = scoped or is_monitored_vehicle(
                     vehicle, zones, inside, config.get("entry_zone", []),
-                    config.get("exit_zone", [])))
+                    config.get("exit_zone", []))
                 # 日光は区画外を走行中の車もIDを維持して追跡する。
                 # 満空の確定は監視区画の四辺形内だけで行う。
                 vehicle["monitored"] = relevant
@@ -1269,6 +1298,8 @@ def main():
                     if not args.segmentation_tracking:
                         vehicle["track_id"] = None  # Not a managed vehicle session.
                     ignored.append(vehicle)
+            for blocker in blockers:
+                blocker["in_count_area"]=in_scope(blocker,zones,parking_polygon)
             if args.segmentation_tracking:
                 # Important: a turning vehicle may temporarily travel BELOW
                 # or OUTSIDE every calibrated stall. Its identity must not
@@ -1303,6 +1334,10 @@ def main():
                           if entry.phase == "parked"}
             raw = classify_spaces(occupancy_vehicles, blockers, zones,
                                   parked_track_ids=parked_ids)
+            for det in monitored_vehicles:
+                if det.get("track_id") is None or det["confidence"] < float(config.get("confidence",.35)):
+                    for uid in det.get("zone_touched",[]):
+                        if raw.get(uid)=="available":raw[uid]="unknown"
             departures = [event["space_uid"] for event in events
                           if event["phase"] == "exiting" and event.get("space_uid")]
             if video_mode:
@@ -1346,7 +1381,7 @@ def main():
             annotated = overlay(
                 annotated_frame, zones, statuses, vehicles, blockers,
                 phases, segmentation_preview=segmentation_model is not None,
-                segmentation_tracking=args.segmentation_tracking,
+                segmentation_tracking=args.segmentation_tracking, parking_polygon=parking_polygon,
             )
             if video_mode:
                 from video_demo_support import draw_demo_phase_labels

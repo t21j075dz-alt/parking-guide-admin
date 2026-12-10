@@ -34,7 +34,7 @@
     if ($("mode").value !== "live") $("record-people").checked = false;
     $("record-people").disabled = $("mode").value !== "live" || running || busy;
     $("auth").hidden = !$("publish").checked;
-    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
+    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","quality","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
     $("stop").disabled = !running || busy;
     $("approve").disabled = busy || !approvalId;
     $("gate-photo").disabled = busy || !gatePhotoReady;
@@ -53,7 +53,7 @@
     const people = status.profile === $("profile").value ? status.pedestrian : null;
     $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : !people.persistent ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
     $("history").textContent = (p.history || []).length ? "営業日別・このカメラ（直近30記録日）\n" + p.history.map(r=>r.day+"：入 "+r.entered+" / 退 "+r.exited).join("\n") : "営業日別の保存記録なし";
-    $("profile-status").textContent = p.registered ? "設定済み / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
+    $("profile-status").textContent = p.registered ? "設定済み / 校正 " + p.zones + " 区画 / 入力 " + p.camera + " / 範囲 " + (p.scope ? "登録済み" : "区画のみ") + " / 精度 " + (p.quality||"high") : "未登録";
     $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
     $("log").textContent = status.log.join("\n");
@@ -90,7 +90,7 @@
   }
   $("register").addEventListener("click", () => {
     if (!confirm("選択施設の区画IDを設定に登録します。入力変更時は再校正が必要です。続行しますか？")) return;
-    act("register", () => ({...context(),camera:Number($("camera").value),external:$("external").checked}));
+    act("register", () => ({...context(),camera:Number($("camera").value),external:$("external").checked,quality:$("quality").value}));
   });
   function gateValue() {
     if (!$("gate-enabled").checked) return {enabled:false};
@@ -144,7 +144,7 @@
   $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
   $("mode").addEventListener("change", sync);
   $("publish").addEventListener("change", sync);
-  $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));
+  $("profile").addEventListener("change", () => { $("quality").value=profiles[$("profile").value]?.quality||"high";refresh().catch(e => $("job").textContent=e.message); });
   async function poll() {
     try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
     catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }

@@ -51,5 +51,7 @@
   "safety_bicycle_threshold": 2,
   "safety_confirm_seconds": 2,
   "safety_clear_seconds": 5,
-  "safety_monitor_zone": []
+  "safety_monitor_zone": [],
+  "detection_quality": "high",
+  "parking_monitor_polygon": []
 }
