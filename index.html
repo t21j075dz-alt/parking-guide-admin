@@ -18,9 +18,9 @@
 <script defer src="./voice-speech-readings.js?v=20261030-home-experiment-modes-1"></script>
 <script defer src="./voice-guide-scripts.js?v=20261113-complete-guidance-1"></script>
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
-<script defer="" src="./admin.js?v=20261112-code-cleanup-1"></script>
+<script defer="" src="./admin.js?v=20261210-admin-login"></script>
 <script defer="" src="./recording-demo.js?v=20261030-home-experiment-modes-1"></script>
-<script defer src="./admin-vision-control.js?v=20261208"></script>
+<script defer src="./admin-vision-control.js?v=20261210-production"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -39,8 +39,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261112-code-cleanup-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261112-code-cleanup-1"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261208">
-<script defer src="./admin-modes.js?v=20261208"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261210-production">
+<script defer src="./admin-modes.js?v=20261210-production"></script>
 </head>
 <body data-admin-locked="true">
 <!-- 上部操作：テーマ、端末保存、バックアップ入出力をまとめる。 -->
@@ -600,6 +600,6 @@
     <p>JSONの保存だけではYOLOの監視設定・利用者アプリに反映しません。実映像への重ね合わせ確認が必要です。</p>
   </details>
 </dialog>
-<dialog id="admin-transfer-dialog" aria-labelledby="admin-transfer-title"><div class="admin-mode-heading"><h2 id="admin-transfer-title">PC移行・必要ファイルのダウンロード</h2><button type="button" id="admin-transfer-close">閉じる</button></div><p>新しいPCでも同じ管理者IDでログインすると、クラウド上のマップが読み込まれます。</p><div class="admin-transfer-grid"><section><h3>アプリ一式（ソースコード）</h3><p>管理者アプリ、YOLO処理、設定例、依存関係、起動手順。</p><a href="https://github.com/t21j075dz-alt/parking-guide-admin/archive/refs/heads/feature/admin-vision-control-20261208.zip" target="_blank" rel="noopener">開発版ソースZIP</a></section><section><h3>現在の研究PCの判定環境</h3><p>登録済み設定・検出モデル・アプリ・移行手順をZIPにまとめます。パスワード、認証トークン、元動画、写真、個人情報を含む記録は除外します。</p><button type="button" id="admin-transfer-download">判定環境ZIPを作成・ダウンロード</button><button type="button" id="admin-transfer-map-backup">初回同期前の端末マップを保存</button><p id="admin-transfer-status" role="status"></p></section></div><p>移行先ではPython環境を再構築し、カメラ番号・画角・動画ファイルのパスを確認してください。ZIPは公開しないでください。</p></dialog>
+<dialog id="admin-transfer-dialog" aria-labelledby="admin-transfer-title"><div class="admin-mode-heading"><h2 id="admin-transfer-title">PC移行・必要ファイルのダウンロード</h2><button type="button" id="admin-transfer-close">閉じる</button></div><p>新しいPCでも同じ管理者IDでログインすると、クラウド上のマップが読み込まれます。</p><div class="admin-transfer-grid"><section><h3>アプリ一式（ソースコード）</h3><p>管理者アプリ、YOLO処理、設定例、依存関係、起動手順。</p><a href="https://github.com/t21j075dz-alt/parking-guide-admin/archive/refs/heads/main.zip" target="_blank" rel="noopener">最新版ソースZIP</a></section><section><h3>現在の研究PCの判定環境</h3><p>登録済み設定・検出モデル・アプリ・移行手順をZIPにまとめます。パスワード、認証トークン、元動画、写真、個人情報を含む記録は除外します。</p><button type="button" id="admin-transfer-download">判定環境ZIPを作成・ダウンロード</button><button type="button" id="admin-transfer-map-backup">初回同期前の端末マップを保存</button><p id="admin-transfer-status" role="status"></p></section></div><p>移行先ではPython環境を再構築し、カメラ番号・画角・動画ファイルのパスを確認してください。ZIPは公開しないでください。</p></dialog>
 </body>
 </html>
