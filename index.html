@@ -20,7 +20,7 @@
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
 <script defer="" src="./admin.js?v=20261211-coverage-1"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
-<script defer src="./admin-vision-control.js?v=20261211-coverage-1"></script>
+<script defer src="./admin-vision-control.js?v=20261211-drive-1"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -135,6 +135,26 @@
 </details>
 </div>
 <label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
+<details id="drive-recordings-panel">
+<summary>録画データ（Google Drive）</summary>
+<p class="muted" id="drive-connection" role="status">初回はGoogleアカウントを連携してください。</p>
+<details><summary>接続設定・使い方</summary>
+<p class="muted">同じ管理者ID・Googleアカウント・OAuthクライアントを各PCで使用します。認証JSONは研究PC内でのみ読み込みます。元映像は一般公開しません。</p>
+<label>OAuth認証JSON<input id="drive-credentials" type="file" accept=".json,application/json"/></label>
+<div class="tool-list"><button type="button" id="drive-connect">Google Driveに接続</button><button type="button" id="drive-disconnect">このPCの接続を解除</button></div>
+<p class="muted">撮影許可・保管条件を確認した動画のみ登録してください。キャッシュは他のPCにはコピーされません。</p>
+</details>
+<label>登録する録画（上のファイルパスを使用）</label>
+<button type="button" id="drive-pick">PC内の動画を選択</button>
+<label>撮影日時（任意）<input type="datetime-local" id="drive-captured"/></label>
+<button type="button" id="drive-upload">クラウドに登録</button>
+<label>登録済み録画<select id="drive-list"><option value="">未読み込み</option></select></label>
+<p class="muted" id="drive-meta"></p>
+<div class="tool-list"><button type="button" id="drive-refresh">一覧を更新</button><button type="button" id="drive-download">選択した録画を判定に使用</button><button type="button" id="drive-delete">選択した録画を削除</button></div>
+<button type="button" id="drive-clear-cache">このPCのキャッシュを削除</button>
+<progress id="drive-progress" max="100" hidden></progress>
+<p class="muted" role="status" aria-live="polite" id="drive-message">録画用の入力設定を選択してから操作してください。</p>
+</details>
 <div class="vision-camera-settings">
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>

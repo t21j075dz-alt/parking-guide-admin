@@ -158,5 +158,11 @@
   "workspace-refinement.js",
   "parking-vision/admin_vision_bundle.py",
   "parking-vision/transfer-source-files.json",
-  "parking-vision/.gitignore"
+  "parking-vision/.gitignore",
+  "parking-vision/drive_recordings.py",
+  "parking-vision/requirements-drive.txt",
+  "parking-vision/Google Drive連携を準備.cmd",
+  "GOOGLE-DRIVE-RECORDINGS.md",
+  "supabase/sql/parking-drive-recordings.sql",
+  ".gitignore"
 ]
