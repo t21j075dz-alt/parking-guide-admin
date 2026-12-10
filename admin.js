@@ -821,6 +821,7 @@ function assignParkingSpaceNumber(item, layout) {
 
 /** 左側ツールから指定された種類のオブジェクトをキャンバス中央へ追加する。 */
 function addObject(type, options = {}) {
+  if (!state.facilityId) return;
   const layout = ensureLayout(state.facilityId);
   const defaults = OBJECT_DEFAULTS[type];
   if (!defaults) {
@@ -3562,6 +3563,7 @@ function layoutForRemoteUpload(layout) {
 
 /** 指定施設のレイアウトをクラウドへ保存する。 */
 async function uploadLayoutByFacilityId(facilityId) {
+  if (!facilityId) return false;
   const config = getRemoteConfig();
   const layout = state.layouts[facilityId] ?? null;
   if (!config.enabled || !state.remoteAccessToken || !layout) {
@@ -3677,7 +3679,7 @@ async function loadRemoteLayouts() {
         state.layouts[row.facility_id] = privateMap && local?.background && !row.layout_data.background ? {...row.layout_data,background:local.background} : row.layout_data;
       }
     });
-    ensureLayout(state.facilityId);
+    if (state.facilityId) ensureLayout(state.facilityId);
     state.selectedUid = null;
     window.ParkingEditor?.resetHistory();
     persistLocalLayouts();
@@ -3796,7 +3798,7 @@ async function importJson(file) {
   const allowed = new Set([...state.facilities.map(f => f.id), getExperimentFacility().id]);
   state.layouts = Object.fromEntries(Object.entries(data).filter(([id]) => allowed.has(id)));
   window.ParkingEditor?.resetHistory();
-  ensureLayout(state.facilityId);
+  if (state.facilityId) ensureLayout(state.facilityId);
   state.selectedUid = null;
   saveLocal();
   render();
