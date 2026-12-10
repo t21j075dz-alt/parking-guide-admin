@@ -20,6 +20,7 @@ import webbrowser
 
 from admin_vision_contract import PROFILES, PROJECT_URL, map_facility, validate_ids, validate_layout, validate_profile
 from pedestrian_flow import gate_settings, daily_history
+from parking_scope import quality_image_size, validate_scope
 
 VISION = Path(__file__).resolve().parent
 ROOT = VISION.parent
@@ -87,6 +88,7 @@ def register(profile, data):
             for key in ("map_alignment", "calibration_capture", "initial_empty_verified_at"):
                 config.pop(key, None)
             config.pop("pedestrian_gate",None)
+            config.pop("parking_monitor_polygon",None)
             config.update(initially_confirmed_empty_uids=[], camera_verified_external=False,
                           camera_snapshots_enabled=False, public_snapshots_enabled=False)
     if config.get("publishable_key", "").startswith("ここに"):
@@ -100,7 +102,7 @@ def register(profile, data):
             raise ValueError("外付けカメラ番号を確認してください")
         kind = "camo" if profile == "camo" else "usb"
         if config.get("source") != camera or config.get("camera_kind") != kind:
-            config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[], pedestrian_gate={})
+            config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[], pedestrian_gate={}, parking_monitor_polygon=[])
             for key in ("calibration_capture", "map_alignment", "initial_empty_verified_at"):
                 config.pop(key, None)
             config["initially_confirmed_empty_uids"] = []
@@ -117,6 +119,9 @@ def register(profile, data):
     config["space_uids"] = ids
     config["space_zones"] = {uid: zone for uid, zone in config.get("space_zones", {}).items() if uid in ids}
     config["initially_confirmed_empty_uids"] = [uid for uid in config.get("initially_confirmed_empty_uids", []) if uid in config["space_zones"]]
+    if "quality" in data:
+        config["detection_quality"]=data["quality"]
+        quality_image_size(config)
     config["allow_unverified_initial_empty"] = False
     if path.exists():
         from datetime import datetime
@@ -153,6 +158,7 @@ def build_command(data, directory):
         return command, None
     validate_profile(cfg, profile, mode)
     validate_layout(cfg, ids)
+    validate_scope(cfg.get("parking_monitor_polygon"),cfg["space_zones"])
     if mode == "image":
         if data.get("publish"):
             raise ValueError("静止画は公開できません")
@@ -282,6 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                             profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
                                            "camera":cfg.get("source"), "facility":cfg["facility_id"],
                                            "gate":cfg.get("pedestrian_gate") or {},
+                                           "quality":cfg.get("detection_quality","high"),"scope":len(cfg.get("parking_monitor_polygon") or []),
                                            "history":daily_history(cfg["facility_id"],cfg["camera_id"]) if p in ("usb","camo") else []}
                         except (OSError, ValueError):
                             profiles[p] = {"registered":False}

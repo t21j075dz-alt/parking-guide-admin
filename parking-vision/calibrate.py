@@ -20,6 +20,7 @@ from camera_exposure import is_valid_manual_exposure, step_manual_exposure
 from camera_recording import open_camera
 from camera_profiles import capture_preferences
 from zone_geometry import normalize_corners
+from parking_scope import validate_scope
 
 
 WINDOW = "Parking space setup - LIVE camera / SPACE = freeze"
@@ -87,6 +88,8 @@ def main():
 
     live = is_live_source(source)
     areas = dict(config.get("space_zones") or {})
+    for k in ("entry_zone","exit_zone","parking_monitor_polygon"):
+        if config.get(k):areas[k]=config[k]
     mode = 0
     phase = "spaces"
     clicked = []
@@ -108,6 +111,7 @@ def main():
     print("【Space】映像の静止/再開。映像をクリックすると自動で静止します。")
     print("【左クリック4回】四隅を登録（クリックの順番は自由） / 【Backspace】1点戻す / 【R】対象枠を削除")
     print("【Enter / S】次の区画 / 【E】入口範囲 / 【X】出口範囲")
+    print("【B】駐車場全体の監視範囲を指定（四隅、範囲外の車は集計しない）")
     print("【Q】保存して終了 / 【Esc】今回の変更を保存せず終了")
     print("【注意】画像の見かけだけを暗くしても、白飛びした細部は戻りません。")
     print("")
@@ -283,6 +287,9 @@ def main():
                     phase = "exit_zone"
                 else:
                     phase = "complete"
+            if key in (ord("b"),ord("B")):
+                clicked.clear()
+                phase="parking_monitor_polygon"
             if key in (ord("e"), ord("E")):
                 clicked.clear()
                 phase = "entry_zone"
@@ -300,9 +307,9 @@ def main():
             config["space_zones"] = {
                 uid: poly for uid, poly in areas.items() if uid in names
             }
-            for key in ("entry_zone", "exit_zone"):
-                if key in areas:
-                    config[key] = areas[key]
+            for key in ("entry_zone", "exit_zone", "parking_monitor_polygon"):
+                config[key] = areas.get(key,[])
+            validate_scope(config.get("parking_monitor_polygon"),config["space_zones"])
             # Camo/USB別の正規化座標に、登録時の実画像サイズと入力を記録。
             # 解像度が変わっても縦横比が同じなら利用可能。
             if live and raw_dimensions:
