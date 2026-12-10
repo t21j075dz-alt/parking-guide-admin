@@ -25,7 +25,7 @@ from camera_recording import RecordingCamera, open_camera
 from camera_profiles import capture_preferences, assert_calibrated_view, fit_preview_dimensions
 from yolo_visual_recording import YoloVisualRecorder
 from camera_snapshots import SnapshotPublisher
-from stable_ids import StableIdMatcher
+from stable_ids import StableIdMatcher, FOUR_WHEEL
 from vehicle_segmentation import (
     attach_vehicle_contours, draw_vehicle_contours, best_visible_bbox,
     tracked_segment_detections, SegmentationDiagnosticRecorder,
@@ -807,8 +807,8 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
     draw_text(f"YOLO ANALYSIS AT {stamp}", (12, height + 25), .58, (255, 255, 255), 2)
     draw_text(
-        (f"IMAGE CAR CANDIDATES: {sum(1 for v in vehicle_detections if v.get('static_image') and v.get('in_count_area',True) and v.get('name') not in TWO_WHEELS)}" if any(v.get("static_image") for v in vehicle_detections) else f"CARS IN AREA: {sum(counted_vehicle(v) for v in vehicle_detections)}") +
-        f" / CHECKING: {sum(1 for v in vehicle_detections if not v.get('static_image') and v.get('in_count_area',True) and v.get('name') not in TWO_WHEELS and not counted_vehicle(v))}   BLOCKERS: {sum(1 for b in obstacles if b.get('in_count_area',True))}"
+        (f"IMAGE CAR CANDIDATES: {sum(1 for v in vehicle_detections if v.get('static_image') and v.get('in_count_area',True) and v.get('name') in FOUR_WHEEL)}" if any(v.get("static_image") for v in vehicle_detections) else f"CARS IN AREA: {sum(counted_vehicle(v) for v in vehicle_detections)}") +
+        f" / CHECKING: {sum(1 for v in vehicle_detections if not v.get('static_image') and v.get('in_count_area',True) and v.get('name') in FOUR_WHEEL and not counted_vehicle(v))}   BLOCKERS: {sum(1 for b in obstacles if b.get('in_count_area',True))}"
         "   BLUE=drive RED=parked ORANGE=in/out WHITE=person GREEN=2-wheel",
         (12, height + 50), .48,
     )

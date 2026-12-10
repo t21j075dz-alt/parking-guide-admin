@@ -57,8 +57,16 @@ def bottom_footprint_candidate(detection, zones, inside):
         return None, set(), None
     width, height = size
     x1, y1, x2, y2 = map(float, box)
-    if x2 - x1 < 10 or y2 - y1 < 10:
-        return None, set(), None
+    if x2<=x1 or y2<=y1:
+        return None,set(),None
+    if x2-x1<10 or y2-y1<10:
+        # Tiny boxes can indicate a distant vehicle, but the ground
+        # contact is too imprecise to prove a particular stall occupied.
+        anchor=((x1+x2)/(2*width), y2/height)
+        touched={uid for uid,polygon in zones.items()
+                 if any(inside(((x1+(x2-x1)*fraction)/width,y2/height),polygon)
+                        for fraction in (.25,.5,.75))}
+        return None,touched,anchor
     counts = {uid: 0 for uid in zones}
     for yf in (.92, .965, .995):
         for xf in (.10, .20, .30, .40, .50, .60, .70, .80, .90):

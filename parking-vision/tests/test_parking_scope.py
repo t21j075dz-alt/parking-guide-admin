@@ -37,3 +37,33 @@ class ScopeTests(unittest.TestCase):
         self.assertGreater(y2,.5*1080)
         c["detection_quality"]="standard"
         self.assertIsNone(inference_crop(c,(1080,1920,3)))
+
+    def test_tiny_car_is_uncertainty_not_occupied(self):
+        from recorded_parking_states import bottom_footprint_candidate
+        from monitor import inside
+        zones={"a":[[.1,.1],[.3,.1],[.3,.3],[.1,.3]]}
+        det={"bbox":[198,192,204,198],"image_size":(1000,1000)}
+        candidate,touched,anchor=bottom_footprint_candidate(det,zones,inside)
+        self.assertIsNone(candidate)
+        self.assertEqual(touched,{"a"})
+        self.assertIsNotNone(anchor)
+
+    def test_detector_remaps_crop_to_original_pixels(self):
+        from monitor import detector_boxes
+        class Tensor:
+            def __init__(self,values):self.values=values
+            def int(self):return self
+            def cpu(self):return self
+            def tolist(self):return self.values
+        class Boxes:
+            xyxy=Tensor([[10,20,50,60]])
+            cls=Tensor([0])
+            conf=Tensor([.8])
+            id=Tensor([69])
+        class Result:
+            names={0:"car"}
+            boxes=Boxes()
+        d=detector_boxes(Result(),1000,500,{"car"},(300,100))[0]
+        self.assertEqual(d["bbox"],[310,120,350,160])
+        self.assertEqual(d["point"],(.33,.32))
+        self.assertEqual(d["track_id"],69)
