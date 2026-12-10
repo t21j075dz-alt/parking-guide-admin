@@ -42,7 +42,8 @@
     const query = search.value.trim().toLocaleLowerCase();
     for (const section of sections) {
       if (query && !previous.has(section)) previous.set(section, section.open);
-      section.hidden = !!query && !section.textContent.toLocaleLowerCase().includes(query);
+      section.hidden =
+        !!query && !section.textContent.toLocaleLowerCase().includes(query);
       if (query && !section.hidden) section.open = true;
       if (!query && previous.has(section)) {
         section.open = previous.get(section);
@@ -69,17 +70,133 @@
     },
     true,
   );
-  // 一般的な説明は補足へ。動的な状態・警告や入力条件は元の位置を保つ。
-  for (const id of ["camera-monitor", "live-monitor-panel", "camera-map-alignment-tools"]) {
+  // 操作中は見出しと状態だけを残し、選択した作業の説明をダイアログで開く。
+  const help = document.getElementById("help-dialog");
+  const topics = {
+    map: [
+      [
+        "配置図を編集する",
+        "施設を選び、駐車枠の種類を選んで「＋ 追加」を押します。枠を選ぶと、区画設定で番号や寸法を変更できます。",
+        "Edit the map",
+        "Choose a facility and space type, then press + Add. Select a space to change its number or size.",
+      ],
+      [
+        "カメラを割り当てる",
+        "「監視範囲を設定」でカメラごとに区画を選びます。画像上の位置は「位置合わせ」で調整します。",
+        "Assign cameras",
+        "Choose Camera coverage to assign spaces. Align map adjusts their position in the camera image.",
+      ],
+      [
+        "保存と公開",
+        "通常の編集は自動保存されます。空き状況を公開するには、監視範囲を保存し、「空き状況」で公開をオンにします。",
+        "Save and publish",
+        "Map edits save automatically. Save coverage and turn on publishing in Availability to share live information.",
+      ],
+    ],
+    ranges: [
+      [
+        "カメラを選ぶ",
+        "表示名は管理用です。送信元のカメラIDは判定用の設定ファイルの camera_id と同じにします。USBの機器番号とは別です。",
+        "Choose a camera",
+        "Names are for administration. Match the source ID to camera_id in the detection configuration, separate from the USB device number.",
+      ],
+      [
+        "区画を選ぶ",
+        "ドラッグした四角の中に中心がある区画を追加します。細かい区画は「番号で選ぶ」から選択できます。画角外や利用不可の区画は選べません。",
+        "Select spaces",
+        "Drag to include spaces whose centers fall inside the rectangle, or choose by number. Unavailable and out-of-frame spaces cannot be assigned.",
+      ],
+      [
+        "利用者に見える範囲",
+        "「案内に使う」がオンの区画を合計します。重複は1区画と数えます。公開中の施設では保存後に範囲が変わります。判定の設定やカメラの向きは変わりません。",
+        "User visibility",
+        "Enabled cameras contribute unique spaces. Saving changes the scope for published facilities. This does not modify camera calibration.",
+      ],
+    ],
+    camera: [
+      [
+        "位置合わせ",
+        "写真と配置図で同じ場所を4組指定するか、写真上で直接枠を描きます。確認後に書き出し、判定用の設定に取り込みます。",
+        "Map alignment",
+        "Mark four matching points or draw spaces on the photo. Review, export and import the settings for detection.",
+      ],
+      [
+        "研究PCでの操作",
+        "「駐車場_管理者アプリを開始.cmd」を実行して、カメラや録画の入力を登録します。管理用の写真は5秒ごとに更新します。",
+        "On the processing PC",
+        "Run 駐車場_管理者アプリを開始.cmd to register a camera or recording. Administrator photos refresh every five seconds.",
+      ],
+    ],
+    monitor: [
+      [
+        "公開する前に",
+        "区画管理で監視範囲と送信元IDを確認してください。公開するのは範囲内の区画情報です。カメラ写真や車両の履歴は含みません。",
+        "Before publishing",
+        "Verify coverage and source IDs. Only covered spaces are shared, excluding images and vehicle history.",
+      ],
+      [
+        "判定の見方",
+        "4秒ごとに確認し、20秒を超えた判定は未確認とします。駐車の検知だけでは車の所有者はわかりません。",
+        "Status updates",
+        "Refreshes every four seconds. Results older than 20 seconds are unknown. A detected vehicle does not identify the owner.",
+      ],
+    ],
+  };
+  function showHelp(key, title) {
+    document.getElementById("help-title").textContent = title;
+    const content = document.getElementById("help-content");
+    content.replaceChildren();
+    for (const [ja, body, english, description] of topics[key]) {
+      const h = document.createElement("h3"),
+        p = document.createElement("p");
+      h.textContent = t(ja, english);
+      p.textContent = t(body, description);
+      content.append(h, p);
+    }
+    help.showModal();
+  }
+  help.onkeydown = (e) => e.stopPropagation();
+  document.getElementById("admin-help").onclick = () =>
+    showHelp(document.body.dataset.adminMode, t("この画面の使い方", "Help"));
+  document.getElementById("range-help").onclick = () =>
+    showHelp("ranges", t("監視範囲の設定", "Camera coverage"));
+  for (const id of [
+    "camera-monitor",
+    "live-monitor-panel",
+    "camera-map-alignment-tools",
+    "range-panel",
+    "vision-control-panel",
+    "recording-demo-panel",
+  ]) {
     const panel = document.getElementById(id);
     if (!panel) continue;
-    const notes = [...panel.querySelectorAll(":scope > p:not([id]):not([role])")];
-    if (!notes.length) continue;
-    const details = document.createElement("details");
-    details.className = "workspace-help";
-    const summary = document.createElement("summary");
-    details.append(summary, ...notes);
-    panel.append(details);
+    const summary = panel.querySelector("summary");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "help-button";
+    button.textContent = "?";
+    button.setAttribute(
+      "aria-label",
+      summary.textContent + t("の使い方", " help"),
+    );
+    button.onclick = (e) => {
+      e.preventDefault();
+      showHelp(
+        id === "range-panel"
+          ? "ranges"
+          : id === "live-monitor-panel"
+            ? "monitor"
+            : "camera",
+        summary.textContent.replace("?", ""),
+      );
+    };
+    summary.append(button);
+    if (id !== "recording-demo-panel")
+      panel
+        .querySelectorAll(":scope > p:not([id]):not([role])")
+        .forEach((p) => {
+          if (!p.querySelector("strong")) p.remove();
+        });
   }
   const cloud = document.getElementById("admin-cloud-summary");
   if (cloud) {
@@ -90,7 +207,9 @@
       filter();
       if (document.body.dataset.adminToolsOpen !== "true")
         document.getElementById("admin-tools-toggle").click();
-      const target = document.getElementById("cloud-sync-status")?.closest("details");
+      const target = document
+        .getElementById("cloud-sync-status")
+        ?.closest("details");
       if (target) {
         target.open = true;
         target.scrollIntoView({ block: "nearest" });
@@ -106,16 +225,18 @@
     });
   }
   function language() {
-    closeButtons.forEach((button) => (button.textContent = t("閉じる", "Close")));
+    closeButtons.forEach(
+      (button) => (button.textContent = t("閉じる", "Close")),
+    );
     label.textContent = t("機能を探す", "Find a tool");
-    search.placeholder = t("区画・営業時間・カメラなど", "Spaces, opening hours, camera…");
+    search.placeholder = t(
+      "区画・営業時間・カメラなど",
+      "Spaces, opening hours, camera…",
+    );
     empty.textContent = t(
       "該当する機能がありません。検索語を変えてください。",
       "No matching tools. Try another search.",
     );
-    document
-      .querySelectorAll(".workspace-help > summary")
-      .forEach((node) => (node.textContent = t("使い方・注意事項", "Help and notes")));
     filter();
   }
   new MutationObserver(language).observe(document.documentElement, {

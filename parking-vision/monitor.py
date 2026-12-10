@@ -1372,6 +1372,8 @@ def main():
                         "source": "yolo", "checked_at": utc_now(),
                     } for uid, status in statuses.items()])
                     try:
+                        for row in rows:
+                            row["camera_id"] = config["camera_id"]
                         writer.upsert("parking_live_status", rows, "facility_id,space_uid")
                         if control is not None:
                             print("【区画データ送信成功】" + utc_now(), flush=True)

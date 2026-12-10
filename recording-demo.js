@@ -32,7 +32,7 @@
     return values;
   }
 
-  function buildRecordingDemo(text, facilityId = "home-test-001") {
+  function buildRecordingDemo(text, facilityId = "home-test-001", allowed = null) {
     if (!Object.prototype.hasOwnProperty.call(RECORDING_FACILITIES, facilityId)) {
       throw new Error("録画デモは自宅駐車場または道の駅日光の実験用施設のみ対応します。");
     }
@@ -66,6 +66,7 @@
         throw new Error("CSVが時刻順に並んでいません。");
       }
       latestTime = time;
+      if (allowed && !allowed.has(uid)) continue;
       if (!indexByUid.has(uid)) {
         if (spaces.length >= 999) throw new Error("録画ビューの上限は999区画です。より多い映像は分割してください。");
         indexByUid.set(uid, spaces.length);
@@ -112,7 +113,16 @@
       create.disabled = true;
       status.textContent = "録画の状態変化を読み取っています…";
       try {
-        const data = buildRecordingDemo(await file.text(), facilityField?.value ?? "home-test-001");
+        const facilityId=facilityField.value;
+        const video=facilityId==="home-video-demo-001";
+        const map=state.layouts[video?"home-test-001":facilityId];
+        const active=(map?.cameraRanges||[]).filter(c=>c.enabled &&
+          (video===["home-video-camera-01","home-video-demo-camera"].includes(c.id)));
+        const allowed=new Set((map?.objects||[]).filter(o=>o.objectType==="parkingSpace"
+          && o.cameraCoverage!=="outside" && o.status!=="unavailable"
+          && active.some(c=>c.spaces.includes(o.uid))).map(o=>o.uid));
+        if(!allowed.size)throw Error("この施設の監視範囲を先に設定してください。");
+        const data = buildRecordingDemo(await file.text(), facilityId, allowed);
         const url = "https://t21j075dz-alt.github.io/parking-guide-user/recorded-demo.html#recorded=" +
           encodeURIComponent(JSON.stringify(data));
         if (url.length > 120000) {

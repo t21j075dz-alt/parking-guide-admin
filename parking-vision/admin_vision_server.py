@@ -280,7 +280,7 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             _, cfg = read_config(p)
                             profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
-                                           "camera":cfg.get("source"), "facility":cfg["facility_id"],
+                                           "camera":cfg.get("source"), "cameraId":cfg["camera_id"], "facility":cfg["facility_id"],
                                            "gate":cfg.get("pedestrian_gate") or {},
                                            "history":daily_history(cfg["facility_id"],cfg["camera_id"]) if p in ("usb","camo") else []}
                         except (OSError, ValueError):

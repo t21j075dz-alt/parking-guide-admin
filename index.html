@@ -5,8 +5,8 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
 <meta content="#f5f5f4" name="theme-color"/>
-<meta content="卒業研究用の駐車場マップ管理Webアプリ" name="description"/>
-<title>駐車場マップ管理｜卒業研究</title>
+<meta content="駐車区画とカメラの管理" name="description"/>
+<title>駐車場管理</title>
 <!-- 管理画面専用CSS。利用者向けアプリのCSSとは分離する。 -->
 <link href="./admin.css?v=20261027-live" rel="stylesheet"/>
 <link href="./map-display.css?v=20261014-interaction" rel="stylesheet"/>
@@ -14,13 +14,13 @@
 <!-- 自動反映設定 → 施設データ → 管理画面本体の順で読み込む。 -->
 <script defer="" src="./sync-config.js"></script>
 <script defer="" src="./facility-catalog.js?v=20261210-okayama-nikko-1"></script>
-<script defer="" src="./admin-i18n.js?v=20261028-production-1"></script>
+<script defer="" src="./admin-i18n.js?v=20261211-coverage-1"></script>
 <script defer src="./voice-speech-readings.js?v=20261210-okayama-nikko-1"></script>
 <script defer src="./voice-guide-scripts.js?v=20261113-complete-guidance-1"></script>
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
-<script defer="" src="./admin.js?v=20261210-okayama-nikko-1"></script>
-<script defer="" src="./recording-demo.js?v=20261030-home-experiment-modes-1"></script>
-<script defer src="./admin-vision-control.js?v=20261210-production"></script>
+<script defer="" src="./admin.js?v=20261211-coverage-1"></script>
+<script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
+<script defer src="./admin-vision-control.js?v=20261211-coverage-1"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -34,23 +34,25 @@
 <script defer src="./camera-map-alignment-core.js?v=20261113-direct-fallback-3"></script>
 <script defer src="./camera-map-alignment.js?v=20261113-direct-fallback-3"></script>
 <link href="./camera-map-alignment.css?v=20261113-direct-fallback-3" rel="stylesheet"/>
-<script defer src="./admin-workspace-v2.js?v=20261028-wide-workspace-2"></script>
-<link href="./admin-camera-shortcuts.css?v=20261106" rel="stylesheet"/>
-<script defer src="./admin-camera-shortcuts.js?v=20261112-code-cleanup-1"></script>
+<script defer src="./admin-workspace-v2.js?v=20261211-coverage-1"></script>
+<link href="./admin-camera-shortcuts.css?v=20261211-coverage-1" rel="stylesheet"/>
+<script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
-<script defer src="./workspace-refinement.js?v=20261112-code-cleanup-1"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261210-production">
-<script defer src="./admin-modes.js?v=20261210-production"></script>
+<script defer src="./workspace-refinement.js?v=20261211-coverage-1"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261211-coverage-1">
+<script defer src="./admin-modes.js?v=20261211-coverage-1"></script>
+<script defer src="./camera-ranges.js?v=20261211-coverage-1"></script>
 </head>
 <body data-admin-locked="true">
 <!-- 上部操作：テーマ、端末保存、バックアップ入出力をまとめる。 -->
-<section id="admin-login-screen" class="admin-login-screen" aria-labelledby="admin-login-title"><div class="admin-login-card"><p class="admin-login-kicker">PARKING GUIDE / ADMIN</p><h1 id="admin-login-title">駐車場管理システム</h1><p>Supabaseに登録済みの管理者アカウントでログインしてください。</p><form id="admin-login-form"><div id="admin-login-fields"></div><button id="admin-login-submit" type="submit">ログイン</button></form><p id="admin-login-message" role="status" aria-live="polite">認証を確認しています…</p></div></section>
+<section id="admin-login-screen" class="admin-login-screen" aria-labelledby="admin-login-title"><div class="admin-login-card"><h1 id="admin-login-title">駐車場管理</h1><p>管理者用のアカウントでログインしてください。</p><form id="admin-login-form"><div id="admin-login-fields"></div><button id="admin-login-submit" type="submit">ログイン</button></form><p id="admin-login-message" role="status" aria-live="polite">認証を確認しています…</p></div></section>
 <header class="topbar">
 <div>
-<p class="app-kicker">卒業研究・管理用</p>
-<h1>駐車場管理システム</h1>
+
+<h1>駐車場管理</h1>
 </div>
 <div class="topbar-actions">
+<button type="button" class="help-button" id="admin-help" aria-label="この画面の使い方" title="使い方">?</button>
 <button id="undo-button" title="Ctrl / ⌘ Z" type="button">↶ 取り消す</button><button id="redo-button" title="Ctrl / ⌘ Shift Z" type="button">↷ やり直す</button>
 <button id="language-button" type="button" aria-label="Switch to English">EN</button>
 <button id="theme-button" type="button">ダークモード</button>
@@ -62,8 +64,8 @@
 </header>
 <p aria-live="polite" id="local-save-status" role="status"></p>
 
-<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">マップ管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">駐車場監視</button></div><button type="button" id="admin-transfer-open">PC移行・ダウンロード</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
-<section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2><p id="admin-mode-description"></p></div><div id="admin-mode-content"></div></section>
+<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">区画管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">空き状況</button></div><button type="button" id="admin-transfer-open">PC移行</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
+<section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2></div><div id="admin-mode-content"></div></section>
 <main class="admin-layout">
 <!-- 左ペイン：編集対象施設の選択と、新しいオブジェクトの追加を行う。 -->
 <aside aria-label="オブジェクト追加" class="left-panel">
@@ -78,7 +80,12 @@
 <p class="muted" id="facility-id"></p>
 <p class="muted" id="facility-address"></p>
 </section>
-<details id="camera-monitor" class="camera-card"><summary>カメラを確認</summary><h2>駐車場のカメラ写真</h2><p>取得した解像度の静止画を5秒ごとに更新します。</p><label>カメラ<select aria-label="表示するカメラ"></select></label><img hidden alt="駐車場のカメラ写真"><p role="status" aria-live="polite">現在の写真を確認できません</p><button type="button" class="secondary-button">写真を更新</button></details>
+<details id="range-panel" class="palette-section">
+<summary>監視範囲</summary>
+<p id="range-overview"></p>
+<button type="button" data-open-ranges>監視範囲を設定</button>
+</details>
+<details id="camera-monitor" class="camera-card"><summary>カメラ写真</summary><p>取得した解像度の静止画を5秒ごとに更新します。</p><label>カメラ<select aria-label="表示するカメラ"></select></label><img hidden alt="駐車場のカメラ写真"><p role="status" aria-live="polite">現在の写真を確認できません</p><button type="button" class="secondary-button">写真を更新</button></details>
 <details class="palette-section" id="camera-map-alignment-tools">
 <summary>カメラとマップの位置合わせ</summary>
 <p class="muted">カメラ映像と管理マップで4組の点を合わせると、すべての駐車枠を角度に応じて自動配置できます。</p>
@@ -88,7 +95,7 @@
 <details class="palette-section"><summary>ユーザーアプリへ自動反映</summary>
 
 <p class="muted" id="cloud-sync-status">クラウド連携は未設定です。</p>
-<label class="field-label" for="cloud-email">ログインID（メールアドレス）</label>
+<label class="field-label" for="cloud-email">メールアドレス</label>
 <input autocomplete="username" id="cloud-email" placeholder="管理者メール" type="email"/>
 <label class="field-label" for="cloud-password">パスワード</label>
 <input autocomplete="current-password" id="cloud-password" placeholder="パスワード" type="password"/>
@@ -101,7 +108,7 @@
 <p class="muted">ログイン中は編集内容を約1秒後に自動保存します。</p>
 </details>
 <details class="palette-section" id="vision-control-panel">
-<summary>画像・動画・リアルタイム判定の管理</summary>
+<summary>車両判定</summary>
 <p id="vision-connection" role="status">研究PCとの接続を確認中</p>
 <div id="vision-controls" hidden>
 <label>入力設定<select id="vision-profile">
@@ -113,7 +120,7 @@
 <label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
 <label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
 <button type="button" id="vision-register">選択施設の区画・入力を登録</button>
-<fieldset><legend>歩行者出入口の登録・集計（TrackTrack）</legend>
+<details><summary>歩行者の出入口</summary>
 <p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>
 <label class="check-row"><input id="vision-gate-enabled" type="checkbox">歩行者通過を集計</label>
 <label>ライン始点 x,y<input id="vision-gate-a" type="text" placeholder="0.2,0.5"></label>
@@ -125,7 +132,7 @@
 <button type="button" id="vision-gate-load">保存済みの出入口設定を読み込む</button>
 <button type="button" id="vision-gate-save">出入口と営業時間を登録</button>
 <p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
-</fieldset>
+</details>
 </div>
 <label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
 <div class="vision-camera-settings">
@@ -144,14 +151,14 @@
 <p id="vision-approval-message" role="status"></p>
 <button type="button" id="vision-approve" hidden>映像と区画の一致を確認・続行</button>
 <img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">
-<pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre>
+<details><summary>処理ログ</summary><pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre></details>
 </div></details>
 <!-- カメラ連携の状態。公開は明示的な管理者操作だけで変更する。 -->
 <details class="palette-section" id="live-monitor-panel">
-<summary>カメラによる空き状況・車両追跡</summary>
+<summary>区画の状態と公開設定</summary>
 <p class="muted">管理者ログイン後に確認できます。4秒ごとに更新します。</p>
 <p class="muted" id="live-monitor-message" role="status" aria-live="polite">現在の施設の情報を確認できます。</p>
-<button id="live-monitor-refresh" type="button">状態を更新する</button>
+<button id="live-monitor-refresh" type="button">更新</button>
 <dl class="live-monitor-stats" id="live-monitor-stats" aria-label="区画の現在の状況">
   <div data-live-state="available"><dt>空き</dt><dd id="live-stat-available">—</dd></div>
   <div data-live-state="occupied"><dt>駐車中</dt><dd id="live-stat-occupied">—</dd></div>
@@ -159,7 +166,7 @@
   <div data-live-state="unknown"><dt>未確認</dt><dd id="live-stat-unknown">—</dd></div>
 </dl>
 <p class="muted live-monitor-legend">最新20秒以内の区画判定を表示します。情報が古い区画や判定できない区画は「未確認」として扱います。</p>
-<label class="check-row"><input id="live-monitor-published" type="checkbox" disabled/> 利用者アプリへ最新の空き状況を公開</label>
+<label class="check-row"><input id="live-monitor-published" type="checkbox" disabled/> 監視範囲の空き状況を公開</label>
 <p class="muted">非公開でも管理者は確認できます。公開しても映像・車両ID・駐車時間は利用者へ表示しません。</p>
 <p id="live-monitor-parking-complete" role="status" aria-live="polite">カメラによる駐車の確定を待っています。</p>
 <p class="muted">ここでの「検知完了」は区画に車がいる確認です。利用者本人の車かどうかは利用者アプリ側で確認します。</p>
@@ -181,13 +188,13 @@
 </details>
 <!-- 録画実験は現在の空き状況と区別する。CSVから過去の状態のみを読み取る。 -->
 <details class="palette-section" id="recording-demo-panel">
-<summary>録画実験：自宅駐車場・道の駅日光の結果を再生</summary>
+<summary>録画を再生</summary>
 <p class="muted"><strong>過去の録画デモです。現在の空き状況には反映しません。</strong> YOLOの解析後にできた「駐車枠の状態.csv」を読み込みます。映像や車両IDをアップロードすることはありません。</p>
 <label for="recording-demo-facility">録画の対象施設</label>
 <select id="recording-demo-facility">
 <option value="home-video-demo-001">実験用駐車場（自宅駐車場録画用）</option>
 <option value="home-test-001">実験用駐車場（自宅駐車場リアルタイム用・旧CSV）</option>
-<option value="nikko-test-001">道の駅日光（nikko-test-001・8区画）</option>
+<option value="nikko-test-001">道の駅日光（録画）</option>
 </select>
 <label for="recording-demo-file">解析済みCSVを選択</label>
 <input type="file" id="recording-demo-file" accept=".csv,text/csv"/>
@@ -269,7 +276,7 @@
 <div class="workspace-head">
 <div>
 <h2 id="canvas-title">配置図</h2>
-<p>枠を選んで移動・サイズ変更。細かな調整は右側へ。</p>
+
 </div>
 <div class="canvas-settings">
 <label>幅 <input id="canvas-width" max="6000" min="400" step="10" type="number"/></label>
@@ -603,5 +610,33 @@
   </details>
 </dialog>
 <dialog id="admin-transfer-dialog" aria-labelledby="admin-transfer-title"><div class="admin-mode-heading"><h2 id="admin-transfer-title">PC移行・必要ファイルのダウンロード</h2><button type="button" id="admin-transfer-close">閉じる</button></div><p>新しいPCでも同じ管理者IDでログインすると、クラウド上のマップが読み込まれます。</p><div class="admin-transfer-grid"><section><h3>アプリ一式（ソースコード）</h3><p>管理者アプリ、YOLO処理、設定例、依存関係、起動手順。</p><a href="https://github.com/t21j075dz-alt/parking-guide-admin/archive/refs/heads/main.zip" target="_blank" rel="noopener">最新版ソースZIP</a></section><section><h3>現在の研究PCの判定環境</h3><p>登録済み設定・検出モデル・アプリ・移行手順をZIPにまとめます。パスワード、認証トークン、元動画、写真、個人情報を含む記録は除外します。</p><button type="button" id="admin-transfer-download">判定環境ZIPを作成・ダウンロード</button><button type="button" id="admin-transfer-map-backup">初回同期前の端末マップを保存</button><p id="admin-transfer-status" role="status"></p></section></div><p>移行先ではPython環境を再構築し、カメラ番号・画角・動画ファイルのパスを確認してください。ZIPは公開しないでください。</p></dialog>
+<dialog id="range-dialog" aria-labelledby="range-title">
+<header><h2 id="range-title">カメラの監視範囲</h2><button class="help-button" id="range-help" type="button" aria-label="監視範囲の使い方">?</button></header>
+<div class="range-body">
+<p id="range-facility"></p>
+<div class="range-row">
+<select id="range-camera" aria-label="設定するカメラ"></select>
+<button id="range-add" type="button">＋ カメラを追加</button>
+<button id="range-remove" type="button">削除</button>
+</div>
+<div class="range-row">
+<label>表示名<input id="range-name" maxlength="32" autocomplete="off"></label>
+<label>送信元のカメラID<input id="range-id" list="range-sources" maxlength="64" autocomplete="off" spellcheck="false"></label>
+<datalist id="range-sources"></datalist>
+<label class="range-enable"><input type="checkbox" id="range-enabled">案内に使う</label>
+</div>
+<div class="range-row"><strong id="range-count" role="status"></strong>
+<button id="range-all" type="button">すべて選択</button><button id="range-clear" type="button">選択を解除</button></div>
+<p class="muted">区画を押して選択・解除。ドラッグでまとめて選べます。</p>
+<svg id="range-map" role="img" aria-label="監視範囲の配置図"></svg>
+<div class="range-legend"><span>選択中</span><span>別のカメラ</span><span>未選択</span><span>対象外</span></div>
+<details id="range-detail"><summary>番号で選ぶ</summary><div id="range-list"></div></details>
+</div>
+<footer><div><strong id="range-total"></strong><p id="range-status" role="alert"></p></div><button type="button" id="range-cancel">キャンセル</button><button type="button" id="range-save">範囲を保存</button></footer>
+</dialog>
+<dialog id="help-dialog" aria-labelledby="help-title">
+<header><h2 id="help-title"></h2><form method="dialog"><button>閉じる</button></form></header>
+<div id="help-content"></div>
+</dialog>
 </body>
 </html>

@@ -1,7 +1,31 @@
 "use strict";
 // Translate application labels only; input values and saved names stay untouched.
 window.AdminI18n = (() => {
-  const pairs = `営業時間・休業・共用区画|Hours, closures and shared spaces
+  const pairs = `区画管理|Spaces
+カメラ管理|Cameras
+空き状況|Availability
+車両判定|Vehicle detection
+表示名|Display name
+送信元のカメラID|Source camera ID
+案内に使う|Use for guidance
+すべて選択|Select all
+選択を解除|Clear selection
+番号で選ぶ|Choose by number
+カメラの監視範囲|Camera coverage
+監視範囲を設定|Camera coverage
+監視範囲|Coverage
+範囲を保存|Save coverage
+＋ カメラを追加|+ Add camera
+別のカメラ|Other camera
+選択中|Selected
+未選択|Unassigned
+対象外|Excluded
+区画を押して選択・解除。ドラッグでまとめて選べます。|Tap a space to toggle it or drag to select several.
+区画の状態と公開設定|Spaces and publishing
+監視範囲の空き状況を公開|Publish covered spaces
+この画面の使い方|Help
+カメラ写真|Camera photos
+営業時間・休業・共用区画|Hours, closures and shared spaces
 営業時間の表示|Hours shown to visitors
 休業中（区画を案内しない）|Closed (do not guide to spaces)
 曜日ごとの営業時間で「休」を自動表示|Show Closed automatically using weekly hours

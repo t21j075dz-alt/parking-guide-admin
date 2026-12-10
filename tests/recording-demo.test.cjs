@@ -42,3 +42,11 @@ test("誤ったCSVや施設IDはアプリ連携しない", () => {
 test("CSVの引用符処理が壊れない", () => {
   assert.deepEqual(parseCsvLine('"abc,def","ghi""jkl",x'), ["abc,def",'ghi"jkl',"x"]);
 });
+
+test("録画の共有リンクは対象区画だけを通し、番号を振り直す",()=>{
+  const csv=["動画の時刻(秒),駐車枠ID,判定コード","0,space_001,available","1,space_002,occupied"].join("\n");
+  const result=buildRecordingDemo(csv,"nikko-test-001",new Set(["space_002"]));
+  assert.deepEqual(result.spaces,["space_002"]);
+  assert.deepEqual(result.events,[[1,0,2]]);
+  assert.throws(()=>buildRecordingDemo(csv,"nikko-test-001",new Set()));
+});

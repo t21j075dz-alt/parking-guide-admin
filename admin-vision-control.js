@@ -3,7 +3,7 @@
   const $ = id => document.getElementById("vision-" + id);
   if (!$("connection")) return;
   if (location.origin !== "http://127.0.0.1:8765") {
-    $("connection").textContent = "判定操作には研究PCのローカル管理者アプリが必要です。駐車場_管理者アプリを開始.cmd を実行してください。GitHub Pagesでは映像解析を起動できません。";
+    $("connection").textContent = "判定の開始・停止は研究PCから操作してください。";
     return;
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
@@ -20,11 +20,16 @@
     if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
     return data;
   }
-  function context() {
+  function context(register=false) {
     const profile = $("profile").value;
     const layout = typeof getCurrentLayout === "function" ? getCurrentLayout() : null;
     if (!layout || layout.facilityId !== expected[profile]) throw new Error("先に管理マップで対象施設を選択してください");
-    const ids = (layout.objects || []).filter(o => o.objectType === "parkingSpace" && o.cameraCoverage !== "outside").map(o => o.uid);
+    const defaults={usb:"home-camera-01",camo:"home-camo-01",home_video:"home-video-camera-01",nikko_video:"nikko-recording-01"};
+    const source=profiles[profile]?.cameraId || defaults[profile];
+    const range=layout.cameraRanges?.find(c=>c.id===source);
+    if(register && layout.cameraRanges && !range?.spaces.length)throw new Error(source+" の監視範囲を設定してください。");
+    const ids = (layout.objects || []).filter(o => o.objectType === "parkingSpace"
+      && o.cameraCoverage !== "outside" && (!register || (o.status!=="unavailable" && (!range||range.spaces.includes(o.uid))))).map(o => o.uid);
     if (!ids.length) throw new Error("管理マップに駐車区画を登録してください");
     return {profile, facility:layout.facilityId, ids};
   }
@@ -53,7 +58,7 @@
     const people = status.profile === $("profile").value ? status.pedestrian : null;
     $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : !people.persistent ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
     $("history").textContent = (p.history || []).length ? "営業日別・このカメラ（直近30記録日）\n" + p.history.map(r=>r.day+"：入 "+r.entered+" / 退 "+r.exited).join("\n") : "営業日別の保存記録なし";
-    $("profile-status").textContent = p.registered ? "設定済み / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
+    $("profile-status").textContent = p.registered ? p.cameraId + " / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
     $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
     $("log").textContent = status.log.join("\n");
@@ -90,7 +95,7 @@
   }
   $("register").addEventListener("click", () => {
     if (!confirm("選択施設の区画IDを設定に登録します。入力変更時は再校正が必要です。続行しますか？")) return;
-    act("register", () => ({...context(),camera:Number($("camera").value),external:$("external").checked}));
+    act("register", () => ({...context(true),camera:Number($("camera").value),external:$("external").checked}));
   });
   function gateValue() {
     if (!$("gate-enabled").checked) return {enabled:false};

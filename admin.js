@@ -3500,7 +3500,7 @@ async function remoteLogin() {
     const data = await response.json().catch(() => ({}));
     if (sessionRevision !== state.remoteSessionRevision) return;
     if (!response.ok || !data.access_token) {
-      updateCloudStatus("ログインできませんでした。メール・パスワードとSupabase設定を確認してください。");
+      updateCloudStatus("メールアドレスとパスワードを確認してください。");
       return;
     }
 
@@ -3533,12 +3533,12 @@ async function remoteLogin() {
 }
 
 /** 同一施設への保存を直列化し、遅い古い通信が新しい編集を上書きするのを防ぐ。 */
-function syncLayoutByFacilityId(facilityId) {
+function syncLayoutByFacilityId(facilityId, snapshot) {
   const sessionRevision = state.remoteSessionRevision;
   const previous = state.remoteSyncQueues.get(facilityId) ?? Promise.resolve();
   const pending = previous.catch(() => false).then(() => {
     if (sessionRevision !== state.remoteSessionRevision) return false;
-    return uploadLayoutByFacilityId(facilityId);
+    return uploadLayoutByFacilityId(facilityId, snapshot);
   });
   state.remoteSyncQueues.set(facilityId, pending);
   void pending.finally(() => {
@@ -3562,10 +3562,10 @@ function layoutForRemoteUpload(layout) {
 }
 
 /** 指定施設のレイアウトをクラウドへ保存する。 */
-async function uploadLayoutByFacilityId(facilityId) {
+async function uploadLayoutByFacilityId(facilityId, snapshot) {
   if (!facilityId) return false;
   const config = getRemoteConfig();
-  const layout = state.layouts[facilityId] ?? null;
+  const layout = snapshot ?? state.layouts[facilityId] ?? null;
   if (!config.enabled || !state.remoteAccessToken || !layout) {
     return false;
   }
@@ -3603,7 +3603,7 @@ async function uploadLayoutByFacilityId(facilityId) {
       remoteLogout();
       updateCloudStatus("ログインの有効期限が切れました。もう一度ログインしてください。");
     } else {
-      updateCloudStatus("クラウド保存に失敗しました。SupabaseのRLS設定を確認してください。");
+      updateCloudStatus("保存できません。ログイン状態と編集権限を確認してください。");
     }
   } catch {
     if (sessionRevision === state.remoteSessionRevision) {
@@ -4163,6 +4163,17 @@ function changePrefecture(resetMunicipality = true) {
 function changeFacility() {
   state.drag=state.resize=state.vertexDrag=null;
   state.facilityId = elements.facilitySelect.value;
+  if(liveMonitor.panel?.open){
+    liveMonitorSequence++;
+    liveMonitor.published.disabled=true;
+    liveMonitor.published.checked=false;
+    liveMonitor.spaces.replaceChildren();
+    liveMonitor.sessions.replaceChildren();
+    liveMonitor.message.textContent="";
+    liveMonitor.completion.textContent="";
+    setLiveMonitorCounters(null);
+    void refreshLiveMonitor();
+  }
   updateBuildingIdOptions();
   state.selectedUid = null;
   state.backgroundEdit = false;
@@ -4536,7 +4547,7 @@ async function refreshLiveMonitor() {
   try {
     const [visibility, statuses, sessions] = await Promise.all([
       liveMonitorFetch("parking_live_visibility", "is_published", facilityId),
-      liveMonitorFetch("parking_live_status", "space_uid,status,source,checked_at", facilityId),
+      liveMonitorFetch("parking_live_status", "space_uid,status,source,camera_id,checked_at", facilityId),
       liveMonitorFetch("parking_vehicle_sessions",
         "track_id,phase,space_uid,parked_at,left_space_at,last_seen_at", facilityId),
     ]);
@@ -4552,18 +4563,22 @@ async function refreshLiveMonitor() {
     const now = Date.now();
     const cameraConfirmed = [];
     const totals = {available:0,occupied:0,blocked:0,unknown:0};
+    const ranges=getCurrentLayout()?.cameraRanges;
     for (const object of registered) {
-      if(facilityId==="nikko-test-001" && object.cameraCoverage==="outside"){
+      const owners=(ranges||[]).filter(c=>c.enabled && c.spaces.includes(object.uid));
+      const name=mapDisplay.spaceName(object)||object.name||object.uid;
+      if(object.cameraCoverage==="outside" || object.status==="unavailable" || (ranges && !owners.length)){
         const outside = appendLiveItem(liveMonitor.spaces,
-          String(object.spaceNumber || object.name || object.uid) + "：" +
-          liveMonitorLanguage("カメラ範囲外（判定なし）", "Outside camera (not monitored)"));
+          name + "：" +
+          liveMonitorLanguage("対象外", "Outside camera (not monitored)"));
         outside.dataset.liveStatus="outside";
         outside.classList.add("live-monitor-space-item");
         continue;
       }
       const status = statusByUid.get(object.uid);
       const age = Date.parse(status?.checked_at || "");
-      const current = (facilityId!=="nikko-test-001"
+      const current = (!ranges || owners.some(c=>c.id===status?.camera_id))
+        && (facilityId!=="nikko-test-001"
         || (liveMonitor.published.checked === true
             && status?.source==="recorded_video_demo"))
         && Number.isFinite(age) && age <= now + 5000 && now - age <= 20000;
@@ -4571,10 +4586,10 @@ async function refreshLiveMonitor() {
         ? status.status : "unknown";
       totals[label]++;
       if (label === "occupied") {
-        cameraConfirmed.push(String(object.spaceNumber || object.name || object.uid));
+        cameraConfirmed.push(name);
       }
       const row = appendLiveItem(liveMonitor.spaces,
-        String(object.spaceNumber || object.name || object.uid) + "：" + liveMonitorStatus(label));
+        name + "：" + liveMonitorStatus(label) + (owners.length?" · "+owners.map(c=>c.name).join(" / "):""));
       row.dataset.liveStatus = label;
       row.classList.add("live-monitor-space-item");
     }
@@ -4583,13 +4598,13 @@ async function refreshLiveMonitor() {
     if (liveMonitor.completion) {
       liveMonitor.completion.textContent = cameraConfirmed.length
         ? liveMonitorLanguage(
-            "カメラの駐車検知が完了：" + cameraConfirmed.join("、")
+            "駐車中：" + cameraConfirmed.join("、")
               + "。利用者本人の確認はユーザーアプリ側で行います。",
             "Camera parking confirmed: " + cameraConfirmed.join(", ")
               + ". The user must verify their own vehicle in the user app.",
           )
         : liveMonitorLanguage(
-            "駐車検知待ち：現在、駐車を確定した区画はありません。",
+            "駐車中の車両は検出されていません。",
             "Waiting for parking detection. No space is currently camera-confirmed.",
           );
     }
@@ -4621,13 +4636,14 @@ async function refreshLiveMonitor() {
     }
     if (!order.length) appendLiveItem(liveMonitor.sessions,
       liveMonitorLanguage("まだ車両の記録はありません。", "No vehicle records yet."));
+    const scopeLabel=ranges?.some(c=>c.enabled && c.spaces.length) ? "監視範囲を設定済み" : "監視範囲が未設定です";
     liveMonitor.message.textContent = liveMonitorLanguage(
-      "更新 " + new Date().toLocaleTimeString("ja-JP") + "｜カメラ状況 " + statuses.length
-      + "区画｜" + (visibility[0]?.is_published ? "公開中" : "非公開"),
+      "更新 " + new Date().toLocaleTimeString("ja-JP") + " ・ " + scopeLabel + " ・ " + (visibility[0]?.is_published ? "公開中" : "非公開"),
       "Updated " + new Date().toLocaleTimeString("en-US") + " | " + statuses.length
       + " reported spaces | " + (visibility[0]?.is_published ? "Public" : "Private"),
     );
   } catch {
+    if(seq !== liveMonitorSequence || facilityId !== state.facilityId)return;
     // 失敗前に取得した古い状態を「現在の空き」として見せない。
     setLiveMonitorCounters(null);
     liveMonitor.spaces?.replaceChildren();
@@ -4653,8 +4669,13 @@ liveMonitor.filter?.addEventListener("change", applyLiveMonitorFilter);
 liveMonitor.published?.addEventListener("change", async () => {
   const facilityId = state.facilityId;
   const enabled = liveMonitor.published.checked;
+  if(enabled && !getCurrentLayout()?.cameraRanges?.some(c=>c.enabled && c.spaces.length)){
+    liveMonitor.published.checked=false;
+    alert(liveMonitorLanguage("先に区画管理で監視範囲を設定してください。","Assign spaces in the map first."));
+    return;
+  }
   if (enabled && !window.confirm(liveMonitorLanguage(
-    "この施設の空き状況を、ログインしていない利用者にも公開します。映像・個別車両の記録は公開しません。公開してよろしいですか？",
+    "監視範囲に設定した区画の空き状況を公開しますか？",
     "Publish this facility's space availability to everyone? Video and vehicle records remain private.",
   ))) {
     liveMonitor.published.checked = false;

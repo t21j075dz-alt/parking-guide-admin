@@ -90,7 +90,7 @@ def compare_saved_rows(expected, actual):
         return datetime.fromisoformat(value.replace("Z", "+00:00"))
     for row in expected:
         got = by_uid.get(row["space_uid"])
-        if not got or any(got.get(k) != row.get(k) for k in ("status", "source")):
+        if not got or any(got.get(k) != row.get(k) for k in ("status", "source", "camera_id")):
             return False
         try:
             if timestamp(got["checked_at"]) != timestamp(row["checked_at"]):
@@ -103,7 +103,7 @@ def readback_status(writer, rows):
     """Read exactly the same facility from REST after a successful write."""
     writer._ensure_token()
     query = parse.urlencode({"facility_id": "eq." + rows[0]["facility_id"],
-                             "select": "space_uid,status,source,checked_at"})
+                             "select": "space_uid,status,source,camera_id,checked_at"})
     req = request.Request(writer.url + "/rest/v1/parking_live_status?" + query,
                           headers={"apikey": writer.key, "Authorization": "Bearer " + writer.access_token})
     with request.urlopen(req, timeout=4) as res:

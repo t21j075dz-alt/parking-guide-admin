@@ -27,6 +27,7 @@
     chooser.classList.add("admin-facility-picker");
     facilityStrip.append(chooser);
     layout.before(facilityStrip);
+    document.getElementById("admin-mode-workspace")?.before(facilityStrip);
   }
 
   // 上部には「元に戻す・やり直す・端末保存」だけを常時配置。
@@ -45,6 +46,10 @@
   const importLabel=actions.querySelector(".file-button");
   if(importLabel)moreInner.append(importLabel);
   more.append(moreSummary,moreInner);
+  for (const id of ["admin-transfer-open", "admin-session-logout"]) {
+    const item = document.getElementById(id);
+    if (item) moreInner.append(item);
+  }
   actions.append(more);
   // ドロップダウンは外側を押したり Esc を押したら閉じる。
   document.addEventListener("pointerdown",event=>{
@@ -194,7 +199,7 @@
   layout.append(backdrop);
 
   const storageKey="parking-admin-workspace-v1";
-  const defaults={tools:false,settings:window.matchMedia("(min-width: 1200px)").matches};
+  const defaults={tools:false,settings:false};
   let saved={};
   try{saved=JSON.parse(localStorage.getItem(storageKey)||"{}")||{};}catch{}
   const desktop={
@@ -228,8 +233,8 @@
   function syncLanguageLabels(){
     const english=document.documentElement.lang.toLowerCase().startsWith("en");
     const ja={
-      more:"その他の操作", tools:"追加ツール",closeTools:"追加ツールを閉じる",
-      settings:"選択中の設定",closeSettings:"設定を閉じる",
+      more:"メニュー", tools:"追加ツール",closeTools:"追加ツールを閉じる",
+      settings:"区画設定",closeSettings:"設定を閉じる",
       focus:"集中モード",unfocus:"通常表示に戻す",
       dimension:"図面の寸法",addLabel:"駐車枠",add:"＋ 追加",
       advanced:"回転・詳細",foldAll:"すべて閉じる",expandAll:"すべて開く",toolTitle:"追加するものを選択",
@@ -304,7 +309,7 @@
     try{if(typeof getSelectedObject==="function")item=getSelectedObject();}catch{}
     const label=item?(item.name||item.uid||"選択中の図形"):"未選択";
     const en=document.documentElement.lang.toLowerCase().startsWith("en");
-    selected.textContent=item?(en?"Selected: ":"選択中：")+label:(en?"Select an object on the map":"区画・建物をクリックして選択");
+    selected.textContent=item?(en?"Selected: ":"選択中：")+label:(en?"Select an object on the map":"");
     selected.title=selected.textContent;
   }
   let scheduled=false;
