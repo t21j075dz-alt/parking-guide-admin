@@ -440,6 +440,7 @@ const state = {
 const elements = {
   localSaveStatus: document.querySelector("#local-save-status"),
   prefectureSelect: document.querySelector("#prefecture-select"),
+  municipalitySelect: document.querySelector("#municipality-select"),
   facilitySelect: document.querySelector("#facility-select"),
   facilityId: document.querySelector("#facility-id"),
   facilityAddress: document.querySelector("#facility-address"),
@@ -2784,6 +2785,7 @@ function appendPhotoParkingMarking(node) { mapDisplay.appendPhoto(node); }
 
 /** 背景と全オブジェクトを現在の編集状態から描画する。 */
 function render() {
+  if (!state.facilityId) { elements.canvas.replaceChildren(); elements.canvas.classList.remove("has-photo", "has-selection", "has-editable-selection"); return; }
   const layout = ensureLayout(state.facilityId);
   initializePhotoScale(layout);
   elements.canvas.classList.toggle("has-photo", Boolean(layout.background && GSI_PHOTO_SOURCES[layout.background.type]));
@@ -3753,7 +3755,9 @@ function restoreLocal() {
   try {
     const saved = JSON.parse(localStorage.getItem("parkingAdminLayoutsV1") ?? "null");
     if (saved && typeof saved === "object" && !Array.isArray(saved)) {
-      state.layouts = saved;
+      const allowed = new Set([...state.facilities.map(f => f.id), getExperimentFacility().id]);
+      state.layouts = Object.fromEntries(Object.entries(saved).filter(([id]) => allowed.has(id)));
+      saveLocal();
     }
   } catch {
     state.layouts = {};
@@ -3789,7 +3793,8 @@ async function importJson(file) {
   }
   const data = JSON.parse(await file.text());
   validateLayoutCollection(data);
-  state.layouts = data;
+  const allowed = new Set([...state.facilities.map(f => f.id), getExperimentFacility().id]);
+  state.layouts = Object.fromEntries(Object.entries(data).filter(([id]) => allowed.has(id)));
   window.ParkingEditor?.resetHistory();
   ensureLayout(state.facilityId);
   state.selectedUid = null;
@@ -4072,11 +4077,12 @@ function updateFacilityLocationSummary(facility) {
 /** 選択した都道府県に属する施設だけを施設プルダウンへ表示する。 */
 function renderFacilityOptions(prefecture, preferredFacilityId = null) {
   const experiment = getExperimentFacility();
-  const facilities = state.facilities.filter((facility) => facility.prefecture === prefecture);
+  const municipality = elements.municipalitySelect?.value || "";
+  const facilities = state.facilities.filter(facility => facility.prefecture === prefecture && (!municipality || regionMunicipality(facility) === municipality));
 
   elements.facilitySelect.replaceChildren();
 
-  if (prefecture === experiment.prefecture) {
+  if (prefecture === experiment.prefecture && (!municipality || regionMunicipality(experiment) === municipality)) {
     elements.facilitySelect.add(
       new Option(`${experiment.name}`, experiment.id),
     );
@@ -4094,7 +4100,9 @@ function renderFacilityOptions(prefecture, preferredFacilityId = null) {
     elements.facilitySelect.value = preferredFacilityId;
   }
 
+  if (!elements.facilitySelect.options.length) elements.facilitySelect.add(new Option("登録施設なし", ""));
   state.facilityId = elements.facilitySelect.value || null;
+  elements.facilitySelect.disabled = !state.facilityId;
   updateBuildingIdOptions();
 
   if (state.facilityId) {
@@ -4106,17 +4114,13 @@ function renderFacilityOptions(prefecture, preferredFacilityId = null) {
     elements.facilityId.textContent = `facilityId: ${state.facilityId}`;
   } else {
     elements.facilityId.textContent = "該当する施設がありません。";
+    elements.facilityAddress.textContent = "";
   }
 }
 
 /** 都道府県・施設選択を初期化し、研究上よく使う岡山県を初期表示する。 */
 function initializeFacilities() {
-  const prefectures = [...new Set(state.facilities.map((facility) => facility.prefecture))];
-  const experiment = getExperimentFacility();
-
-  if (!prefectures.includes(experiment.prefecture)) {
-    prefectures.push(experiment.prefecture);
-  }
+  const prefectures = REGION_PREFECTURES;
 
   elements.prefectureSelect.replaceChildren();
   prefectures.forEach((prefecture) => {
@@ -4125,11 +4129,23 @@ function initializeFacilities() {
 
   const initialPrefecture = prefectures.includes("岡山県") ? "岡山県" : prefectures[0];
   elements.prefectureSelect.value = initialPrefecture;
+  renderMunicipalityOptions(initialPrefecture);
   renderFacilityOptions(initialPrefecture);
 }
 
 /** 都道府県変更時に施設候補とキャンバス表示を切り替える。 */
-function changePrefecture() {
+function renderMunicipalityOptions(prefecture) {
+  const select = elements.municipalitySelect;
+  if (!select) return;
+  const cities = REGION_MUNICIPALITIES[prefecture] || [];
+  select.replaceChildren(new Option("すべての市町村", ""));
+  cities.forEach(city => select.add(new Option(city, city)));
+  select.disabled = !cities.length;
+  select.value = "";
+}
+
+function changePrefecture(resetMunicipality = true) {
+  if (resetMunicipality) renderMunicipalityOptions(elements.prefectureSelect.value);
   state.drag=state.resize=state.vertexDrag=null;
   state.selectedUid = null;
   state.backgroundEdit = false;
@@ -4289,7 +4305,8 @@ elements.gridSize?.addEventListener("change", () => {
 elements.orthogonalSnap?.addEventListener("change", () => {
   elements.canvas.querySelectorAll(".snap-guide").forEach((node) => node.remove());
 });
-elements.prefectureSelect.addEventListener("change", changePrefecture);
+elements.prefectureSelect.addEventListener("change", () => changePrefecture());
+elements.municipalitySelect?.addEventListener("change", () => changePrefecture(false));
 elements.facilitySelect.addEventListener("change", changeFacility);
 [elements.name, elements.x, elements.y, elements.rotation, elements.width, elements.height,
   elements.roadDirection, elements.parkingAccessType,

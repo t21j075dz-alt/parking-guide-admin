@@ -1,26 +1,2 @@
-const {test}=require('node:test');
-const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const vm=require('node:vm');
-const path=require('node:path');
-test('管理JSとJSONは同じ施設マスターで、福岡県100店舗のID・座標を保持する',()=>{
-  const c=vm.createContext({window:{}});
-  vm.runInContext(fs.readFileSync(path.join(__dirname,'../facility-catalog.js'),'utf8'),c);
-  const js=JSON.parse(JSON.stringify(c.window.ADMIN_FACILITY_CATALOG));
-  const json=JSON.parse(fs.readFileSync(path.join(__dirname,'../facility-catalog.json'),'utf8'));
-  assert.deepEqual(js,json);
-  assert.equal(js.facilities.length,212);
-  assert.equal(new Set(js.facilities.map(f=>f.id)).size,212);
-  const nikko=js.facilities.find(f=>f.id==='nikko-test-001');
-  assert.equal(Object.hasOwn(nikko,'researchSpaceCount'),false);
-  assert.equal(nikko.recordedCameraId,'nikko-recording-01');
-  assert.equal(nikko.requiresLocalCalibration,true);
-  assert.equal(nikko.isRecordedExperiment,true);
-  assert.equal('latitude' in nikko,false);
-  assert.equal('longitude' in nikko,false);
-  assert.equal(js.metadata.testFacilityCount,2);
-  const f=js.facilities.filter(f=>f.prefecture==='福岡県');
-  assert.equal(f.length,100);
-  for(const r of Object.keys(js.metadata.fukuokaRegionCounts))assert.equal(f.filter(f=>f.region===r).length,25);
-  assert.ok(f.every(f=>Number.isFinite(f.latitude)&&Number.isFinite(f.longitude)&&f.layoutId===f.id));
-});
+const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const vm=require('node:vm');const path=require('node:path');
+test('岡山県と道の駅日光・全国47都道府県',()=>{const c=vm.createContext({window:{}});vm.runInContext(fs.readFileSync(path.join(__dirname,'../facility-catalog.js'),'utf8'),c);const j=JSON.parse(JSON.stringify(c.window.ADMIN_FACILITY_CATALOG));assert.deepEqual(j,JSON.parse(fs.readFileSync(path.join(__dirname,'../facility-catalog.json'),'utf8')));assert.equal(j.facilities.length,12);assert.equal(new Set(j.facilities.map(f=>f.id)).size,12);assert.deepEqual(j.facilities.filter(f=>f.prefecture!=='岡山県').map(f=>f.id),['nikko-test-001']);assert.equal(j.facilities.find(f=>f.id==='nikko-test-001').recordedCameraId,'nikko-recording-01');const p=JSON.parse(vm.runInContext('JSON.stringify(REGION_PREFECTURES)',c));assert.equal(p.length,47);assert.equal(new Set(p).size,47);assert.equal(p[0],'北海道');assert.equal(p[46],'沖縄県');const m=JSON.parse(vm.runInContext('JSON.stringify(REGION_MUNICIPALITIES)',c));assert.deepEqual(Object.keys(m),['岡山県','栃木県']);assert.equal(m['岡山県'].length,27);assert.equal(m['栃木県'].length,25);});
