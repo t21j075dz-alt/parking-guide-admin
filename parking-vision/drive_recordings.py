@@ -31,8 +31,8 @@ def owner_dir(owner):
     p.mkdir(mode=0o700, parents=True, exist_ok=True)
     return p
 
-def digest(path):
-    h = hashlib.sha256()
+def digest(path, algorithm="sha256"):
+    h = hashlib.new(algorithm)
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(CHUNK), b""):
             h.update(chunk)
@@ -100,6 +100,11 @@ def connect(directory, config=None):
     if config is not None:
         if not isinstance(config, dict) or not isinstance(config.get("installed"), dict):
             raise ValueError("デスクトップアプリ用の認証JSONを選択してください")
+        installed = config["installed"]
+        if (installed.get("auth_uri") != "https://accounts.google.com/o/oauth2/auth"
+                or installed.get("token_uri") != "https://oauth2.googleapis.com/token"
+                or not str(installed.get("client_id", "")).endswith(".apps.googleusercontent.com")):
+            raise ValueError("Google Cloudで発行したデスクトップアプリ用JSONを選択してください")
         flow = Flow.from_client_config(config, SCOPES, autogenerate_code_verifier=True)
         creds = flow.run_local_server(host="127.0.0.1", port=0, timeout_seconds=180, prompt="consent")
     else:
@@ -164,12 +169,13 @@ def upload(service, cat, account, data):
     size = path.stat().st_size
     set_status(cat.owner, "ファイルを照合中")
     sha = digest(path)
+    md5 = digest(path, "md5")  # Drive integrity checksum, not authentication
     filters = dict(ctx, google_account=account, sha256=sha)
     old = cat.rows(**filters)
     if old:
         try:
-            meta = service.files().get(fileId=old[0]["drive_file_id"],fields="id,trashed,size,appProperties").execute(num_retries=2)
-            if not meta.get("trashed") and meta.get("size") == str(size) and meta.get("appProperties",{}).get("sha256") == sha:
+            meta = service.files().get(fileId=old[0]["drive_file_id"],fields="id,trashed,size,md5Checksum,appProperties").execute(num_retries=2)
+            if not meta.get("trashed") and meta.get("size") == str(size) and meta.get("md5Checksum") == md5 and meta.get("appProperties",{}).get("sha256") == sha:
                 return old[0]
         except Exception:
             pass
@@ -181,21 +187,21 @@ def upload(service, cat, account, data):
             raise ValueError("撮影日時のタイムゾーンが必要です")
     props = {"sha256":sha, "owner":cat.owner, "facility":ctx["facility_id"], "camera":ctx["camera_id"]}
     query = "trashed = false and " + " and ".join(prop(k,v) for k,v in props.items())
-    matches = [f for f in list_drive(service, query) if f.get("size") == str(size)]
+    matches = [f for f in list_drive(service, query) if f.get("size") == str(size) and f.get("md5Checksum") == md5]
     if matches:
         file_id = matches[0]["id"]  # recover after catalog-write failure
     else:
         parent = folder(service, cat.owner)
         media = MediaFileUpload(str(path), chunksize=CHUNK, resumable=True)
-        req = service.files().create(body={"name":path.name,"parents":[parent],"appProperties":props}, media_body=media, fields="id,size")
+        req = service.files().create(body={"name":path.name,"parents":[parent],"appProperties":props}, media_body=media, fields="id,size,md5Checksum")
         result = None
         while result is None:
             progress, result = req.next_chunk(num_retries=3)
             if progress:
                 set_status(cat.owner, "アップロード中", int(progress.progress()*100))
         file_id = result["id"]
-        if result.get("size") != str(size):
-            raise ValueError("アップロードしたサイズが一致しません")
+        if result.get("size") != str(size) or result.get("md5Checksum") != md5:
+            raise ValueError("アップロードした動画の照合に失敗しました。元動画が変更されていないことを確認してください")
     if path.stat().st_size != size or digest(path) != sha:
         raise ValueError("転送中に元動画が変化しました。録画を停止して再登録してください")
     set_status(cat.owner, "録画情報を登録中", 100)
@@ -295,6 +301,10 @@ def handle(action, data, project, key, token, running):
             return {"path":download(service,cat,account,directory,row),"row":row}
         if action == "delete":
             row = get_row(cat,account,data.get("id"))
+            meta = service.files().get(fileId=row["drive_file_id"],fields="id,trashed,appProperties").execute(num_retries=2)
+            props = meta.get("appProperties",{})
+            if any(props.get(k) != v for k,v in {"owner":cat.owner,"sha256":row["sha256"],"facility":row["facility_id"],"camera":row["camera_id"]}.items()):
+                raise ValueError("削除対象の録画情報が一致しません")
             # Trash only: recoverable in Drive; never permanently delete.
             service.files().update(fileId=row["drive_file_id"],body={"trashed":True}).execute(num_retries=2)
             cat.remove(row["id"])
