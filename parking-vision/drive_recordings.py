@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import sys
 import threading
 import uuid
 from pathlib import Path
@@ -256,6 +258,18 @@ def handle(action, data, project, key, token, running):
         raise ValueError("別のGoogle Drive操作が実行中です")
     try:
         directory = owner_dir(cat.owner)
+        if action == "pick":
+            if running():
+                raise ValueError("判定を停止してから動画を選択してください")
+            code = ("import tkinter as t; from tkinter import filedialog; "
+                    "r=t.Tk(); r.withdraw(); r.attributes('-topmost',True); "
+                    "p=filedialog.askopenfilename(title='録画動画を選択',filetypes=[('動画','*.mp4 *.mov *.avi *.mkv *.webm')]); "
+                    "print(p); r.destroy()")
+            result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                    encoding="utf-8", timeout=180, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+            if result.returncode:
+                raise ValueError("ファイル選択を開けません。絶対パスを直接入力してください")
+            return {"path": str(video_path(result.stdout.strip())) if result.stdout.strip() else ""}
         if action == "disconnect":
             (directory / "token.json").unlink(missing_ok=True)
             return {"ok":True}
