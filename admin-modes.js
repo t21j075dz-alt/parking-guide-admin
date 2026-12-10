@@ -7,12 +7,52 @@
   for(const id of ["cloud-email","cloud-password"]){const node=$(id);if(node){const label=document.querySelector('label[for="'+id+'"]');if(label)fields.append(label);fields.append(node);}}
   $("cloud-login-button").hidden=true;
   let ready=false;
-  const sections={camera:["camera-monitor","camera-map-alignment-tools","vision-control-panel"],monitor:["vision-control-panel","live-monitor-panel","recording-demo-panel"]};
+  const sections={camera:["vision-control-panel","camera-monitor","camera-map-alignment-tools","recording-demo-panel"],monitor:["vision-control-panel","live-monitor-panel","recording-demo-panel"]};
   const nodes=new Map(), homes=new Map();
   for(const id of new Set([...sections.camera,...sections.monitor])){
     const node=$(id);if(!node)continue;
     const marker=document.createComment(id+" original position");node.before(marker);nodes.set(id,node);homes.set(id,marker);
   }
+  let source="live", sourceLocked=false, sourceInitialized=false;
+  const profile=$("vision-profile"), method=$("vision-mode");
+  const profileOptions=Array.from(profile.options).map(o=>({value:o.value,label:o.textContent}));
+  const methodOptions=Array.from(method.options).map(o=>({value:o.value,label:o.textContent}));
+  const sourceOf=p=>["usb","camo"].includes(p)?"live":"recorded";
+  const remembered={live:{profile:"usb",method:"live",media:""},recorded:{profile:"home_video",method:"video",media:""}};
+  const replaceOptions=(select,options,value)=>{select.replaceChildren(...options.map(o=>{const n=document.createElement("option");n.value=o.value;n.textContent=o.label;return n;}));select.value=options.some(o=>o.value===value)?value:options[0].value;};
+  function updateStartLabel(){
+    $("vision-start").textContent=source==="live"?"リアルタイム判定を開始":method.value==="image"?"静止画判定を開始":"録画判定を開始";
+  }
+  function applySource(next,forceProfile=null){
+    if(!["live","recorded"].includes(next)||sourceLocked&&!forceProfile&&next!==source)return;
+    const changed=next!==source;
+    if(sourceInitialized&&!changed&&!forceProfile)return;
+    if(changed){remembered[source]={profile:profile.value,method:method.value,media:$("vision-media").value};}
+    source=next;document.body.dataset.cameraSource=next;sourceInitialized=true;
+    const wanted=forceProfile||remembered[next].profile, old=profile.value;
+    replaceOptions(profile,profileOptions.filter(o=>sourceOf(o.value)===next),wanted);
+    replaceOptions(method,methodOptions.filter(o=>next==="live"?o.value==="live":o.value!=="live"),remembered[next].method);
+    if(changed){$("vision-media").value=remembered[next].media;$("vision-publish").checked=false;$("vision-record-people").checked=false;$("vision-loop").checked=false;}
+    document.querySelectorAll("[data-camera-source]").forEach(b=>{b.setAttribute("aria-pressed",String(b.dataset.cameraSource===next));b.disabled=sourceLocked;});
+    $("vision-panel-title").textContent=next==="live"?"リアルタイムカメラの管理":"録画・静止画の管理";
+    $("vision-source-note").textContent=next==="live"?"現在のカメラ映像を判定します。営業集計・利用者への公開は明示操作のみ。":"録画は現在の空き状況ではありません。録画専用施設にのみ送信でき、静止画はローカル判定のみです。";
+    $("admin-source-description").textContent=next==="live"?"外付けUSB・Camoの登録、カメラ写真、区画校正、リアルタイム監視。":"保存した映像・画像の指定、録画専用区画校正、再生・実験データの確認。";
+    $("vision-mode-field").hidden=next==="live";
+    updateStartLabel();
+    if(old!==profile.value)profile.dispatchEvent(new Event("change"));
+    method.dispatchEvent(new Event("change"));
+  }
+  document.querySelectorAll("[data-camera-source]").forEach(b=>b.addEventListener("click",()=>applySource(b.dataset.cameraSource)));
+  method.addEventListener("change",updateStartLabel);
+  document.addEventListener("parking:vision-active",e=>{
+    sourceLocked=!!e.detail.locked;const activeProfile=e.detail.profile;
+    if(sourceLocked&&activeProfile&&profileOptions.some(o=>o.value===activeProfile)){
+      const next=sourceOf(activeProfile);
+      if(next!==source||profile.value!==activeProfile)applySource(next,activeProfile);
+      if(e.detail.mode==="image"||e.detail.mode==="video"||e.detail.mode==="live"){method.value=e.detail.mode;updateStartLabel();}
+    }
+    document.querySelectorAll("[data-camera-source]").forEach(b=>b.disabled=sourceLocked);
+  });
   function locked(value){
     document.body.dataset.adminLocked=String(value);
     screen.hidden=!value;
@@ -26,6 +66,8 @@
     for(const button of document.querySelectorAll("[data-admin-mode]"))button.setAttribute("aria-pressed",String(button.dataset.adminMode===next));
     const map=document.querySelector(".admin-layout");
     workspace.hidden=next==="map";
+    $("admin-source-nav").hidden=next==="map";
+    $("admin-source-description").hidden=next==="map";
     if(map){map.hidden=next!=="map";map.inert=next!=="map";}
     workspace.inert=next==="map";
     if(next!=="map"){
@@ -40,8 +82,8 @@
   document.querySelectorAll("[data-admin-mode]").forEach(b=>b.addEventListener("click",()=>setMode(b.dataset.adminMode)));
   document.querySelector(".admin-camera-shortcuts")?.addEventListener("click",e=>{
     const a=e.target.closest("[data-action]")?.dataset.action;
-    if(a==="camera")setMode("camera");
-    if(a==="monitor")setMode("monitor");
+    if(a==="camera"){applySource("live");setMode("camera");}
+    if(a==="monitor"){applySource("live");setMode("monitor");}
   });
   const sync=()=>{message.textContent=$("cloud-sync-status")?.textContent||"";if(!state.remoteAccessToken&&getRemoteConfig().enabled){ready=false;locked(true);}else if(ready)locked(false);};
   new MutationObserver(sync).observe($("cloud-sync-status"),{childList:true,subtree:true,characterData:true});
@@ -66,7 +108,7 @@
     try{const blob=await window.ParkingLocalVision.download();const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download="parking-research-transfer.zip";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);m.textContent="ZIPを作成しました。移行チェックリストを確認してください。";}catch(e){m.textContent=e.message;}finally{b.disabled=false;}
   });
   (async()=>{
-    setMode("map");
+    applySource("live");setMode("map");
     if(!getRemoteConfig().enabled){ready=true;locked(false);return;}
     locked(true);
     if(state.remoteAccessToken){
