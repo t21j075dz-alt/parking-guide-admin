@@ -39,7 +39,7 @@
     if ($("mode").value !== "live") $("record-people").checked = false;
     $("record-people").disabled = $("mode").value !== "live" || running || busy;
     $("auth").hidden = !$("publish").checked;
-    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
+    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy || driveBusy;
     $("stop").disabled = !running || busy;
     $("approve").disabled = busy || !approvalId;
     $("gate-photo").disabled = busy || !gatePhotoReady;
@@ -109,7 +109,7 @@
   function driveSync(){
     if(!drive("list"))return;
     const locked=document.body.dataset.adminLocked==="true";
-    for(const k of driveActions)drive(k).disabled=driveBusy||running||locked;
+    for(const k of driveActions)drive(k).disabled=driveBusy||running||busy||locked;
   }
   function showDriveRows(){
     const select=drive("list"), old=select.value;
@@ -146,8 +146,8 @@
     showDriveRows();
   }
   async function driveAct(fn){
-    if(driveBusy||running)return;
-    driveBusy=true;driveSync();
+    if(driveBusy||running||busy)return;
+    driveBusy=true;sync();
     const progress=drive("progress");
     progress.hidden=false;progress.removeAttribute("value");
     drive("message").textContent="処理中…";
@@ -164,7 +164,7 @@
     },1500);
     try{const message=await fn();drive("message").textContent=message||"完了";}
     catch(e){drive("message").textContent=e.message;}
-    finally{clearInterval(timer);driveBusy=false;progress.hidden=true;driveSync();}
+    finally{clearInterval(timer);driveBusy=false;progress.hidden=true;sync();}
   }
   if(drive("list")){
     drive("connect").addEventListener("click",()=>driveAct(async()=>{
@@ -212,6 +212,11 @@
       await driveCall("clear-cache");if(cloudSelection){$("media").value="";cloudSelection=null;}
       return "キャッシュを削除しました";
     }));
+    document.addEventListener("parking:admin-auth",()=>{
+      driveRows=[];showDriveRows();showConnection({connected:false});
+      if(cloudSelection){$("media").value="";cloudSelection=null;}
+      drive("message").textContent="接続状態・録画一覧を更新してください";
+    });
     drive("list").addEventListener("change",driveMeta);
     $("media").addEventListener("input",()=>{cloudSelection=null;});
     $("profile").addEventListener("change",()=>{if(cloudSelection){$("media").value="";cloudSelection=null;}showDriveRows();});
