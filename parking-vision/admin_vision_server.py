@@ -329,6 +329,18 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError("リクエスト形式が不正です")
             action = urlsplit(self.path).path
+            if action.startswith("/api/vision/drive/"):
+                from drive_recordings import handle
+                key = re.search(r'publishableKey:\s*"([^"]+)"', (ROOT/"sync-config.js").read_text(encoding="utf-8"))
+                if not key:
+                    raise ValueError("クラウド接続設定が見つかりません")
+                try:
+                    return self.json(handle(action.rsplit("/", 1)[-1], data, PROJECT_URL, key.group(1), self.access_token(), running))
+                except ValueError as exc:
+                    return self.json({"error":str(exc)},400)
+                except Exception:
+                    # Google/OAuth errors can contain sensitive URLs or credential details.
+                    return self.json({"error":"Google Driveの操作に失敗しました。接続・空き容量・認証期限を確認して再試行してください。"},400)
             with LOCK:
                 if action == "/api/vision/stop":
                     if running() and JOB["mode"] in ("live", "video"):
