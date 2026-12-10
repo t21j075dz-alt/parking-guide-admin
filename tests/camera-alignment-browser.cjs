@@ -35,6 +35,8 @@ const {chromium}=require("playwright");
     await page.route("https://**/*",route=>{
       const url=route.request().url();
       if(simulateNetworkFailure)return route.abort();
+      if(url.includes("/rpc/parking_admin_authorized"))return route.fulfill({json:true});
+      if(url.includes("/rest/v1/parking_layouts?select="))return route.fulfill({json:[]});
       if(url.includes("/rest/v1/parking_live_visibility"))
         return route.fulfill({json:[{is_published:false}]});
       if(url.includes("/rest/v1/parking_live_status"))
@@ -46,7 +48,9 @@ const {chromium}=require("playwright");
         return route.fulfill({json:[]});
       return route.abort();
     });
+    await page.addInitScript(()=>sessionStorage.setItem("parkingAdminRemoteToken","synthetic-local-ui-test-token"));
     await page.goto(origin+"/parking-guide-admin/");
+    await page.locator("#admin-login-screen").waitFor({state:"hidden"});
     const align=page.locator('#admin-camera-shortcuts [data-action="alignment"]');
     assert.equal(await align.isVisible(),true,"workspace shortcut must remain visible");
     await page.evaluate(()=>{
@@ -271,8 +275,10 @@ const {chromium}=require("playwright");
 
     const mobile=await browser.newPage({viewport:{width:390,height:844}});
     mobile.on("pageerror",error=>errors.push("mobile: "+error.message));
-    await mobile.route("https://**/*",route=>route.abort());
+    await mobile.route("https://**/*",route=>{const url=route.request().url();if(url.includes("/rpc/parking_admin_authorized"))return route.fulfill({json:true});if(url.includes("/rest/v1/parking_layouts?select="))return route.fulfill({json:[]});return route.abort();});
+    await mobile.addInitScript(()=>sessionStorage.setItem("parkingAdminRemoteToken","synthetic-local-ui-test-token"));
     await mobile.goto(origin+"/parking-guide-admin/");
+    await mobile.locator("#admin-login-screen").waitFor({state:"hidden"});
     assert.equal(await mobile.locator('#admin-camera-shortcuts [data-action="alignment"]').isVisible(),true);
     await mobile.locator('#admin-camera-shortcuts [data-action="alignment"]').click();
     assert.equal(await mobile.locator("#camera-map-alignment-dialog").isVisible(),true);

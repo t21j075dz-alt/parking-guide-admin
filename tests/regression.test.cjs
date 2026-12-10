@@ -11,9 +11,9 @@ function app() {
   const document = { querySelector(selector) {
     if (!nodes.has(selector)) nodes.set(selector, element());
     return nodes.get(selector);
-  }, querySelectorAll(){return [];}, createElement:element,createElementNS:(_,tag)=>element(tag) };
+  }, querySelectorAll(){return [];}, dispatchEvent(){}, createElement:element,createElementNS:(_,tag)=>element(tag) };
   const context = vm.createContext({ document, console, structuredClone, CSS:{escape:String}, setTimeout, clearTimeout, AbortSignal,
-    window: { PARKING_REMOTE_CONFIG: { enabled: true, supabaseUrl: 'https://example.test', publishableKey: 'sb_publishable_test' } },
+    Event:class Event {constructor(type){this.type=type;}}, window: { PARKING_REMOTE_CONFIG: { enabled: true, supabaseUrl: 'https://example.test', publishableKey: 'sb_publishable_test' } },
     localStorage: { setItem() {} }, sessionStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
     fetch: async () => { throw new Error('Unexpected network request'); },
   });
@@ -183,3 +183,5 @@ test('全46区画プリセットを写真縮尺で作成し、大型バスと貨
  for(const key of keys){run(`addObject('parkingSpace',{spaceType:${JSON.stringify(key)}})`);const out=JSON.parse(run(`JSON.stringify({item:getSelectedObject(),preset:PARKING_SPACE_PRESETS[getSelectedObject().spaceType],scale:getLayoutScale(getCurrentLayout())})`));assert.ok(Math.abs(out.item.width*out.scale-out.preset.widthMeters)<1e-9,key);assert.ok(Math.abs(out.item.height*out.scale-out.preset.lengthMeters)<1e-9,key);if(!out.preset.guidable)assert.equal(out.item.status,'unavailable',key);}
  assert.equal(run('PARKING_SPACE_PRESETS.bus.widthMeters'),3.3);assert.equal(run('PARKING_SPACE_PRESETS.bus.lengthMeters'),13);assert.equal(run('PARKING_SPACE_PRESETS.smallTruck.lengthMeters'),7.7);
 });
+
+test('ログイン後は管理権限を確認しクラウドを自動読込、一般アカウントは拒否',async()=>{const {run,context,nodes}=app();nodes.get('#cloud-email').value='admin@example.test';nodes.get('#cloud-password').value='dummy';run("state.facilityId='a'");let calls=[];context.fetch=async(url)=>{calls.push(url);return {ok:true,json:async()=>url.includes('grant_type=password')?{access_token:'admin-token',refresh_token:'refresh',expires_in:3600}:url.includes('parking_admin_authorized')?true:[{facility_id:'a',layout_data:{facilityId:'a',objects:[]}}]}};await run('remoteLogin()');assert.equal(run('state.remoteAccessToken'),'admin-token');assert.ok(calls.some(url=>url.includes('parking_layouts?select=')));assert.equal(nodes.get('#cloud-password').value,'');run('remoteLogout()');nodes.get('#cloud-password').value='dummy';context.fetch=async(url)=>({ok:true,json:async()=>url.includes('grant_type=password')?{access_token:'ordinary'}:false});await run('remoteLogin()');assert.equal(run('state.remoteAccessToken'),null);});

@@ -18,8 +18,9 @@
 <script defer src="./voice-speech-readings.js?v=20261030-home-experiment-modes-1"></script>
 <script defer src="./voice-guide-scripts.js?v=20261113-complete-guidance-1"></script>
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
-<script defer="" src="./admin.js?v=20261112-code-cleanup-1"></script>
+<script defer="" src="./admin.js?v=20261210-admin-login"></script>
 <script defer="" src="./recording-demo.js?v=20261030-home-experiment-modes-1"></script>
+<script defer src="./admin-vision-control.js?v=20261210-production"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -38,13 +39,16 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261112-code-cleanup-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261112-code-cleanup-1"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261210-production">
+<script defer src="./admin-modes.js?v=20261210-production"></script>
 </head>
-<body>
+<body data-admin-locked="true">
 <!-- 上部操作：テーマ、端末保存、バックアップ入出力をまとめる。 -->
+<section id="admin-login-screen" class="admin-login-screen" aria-labelledby="admin-login-title"><div class="admin-login-card"><p class="admin-login-kicker">PARKING GUIDE / ADMIN</p><h1 id="admin-login-title">駐車場管理システム</h1><p>Supabaseに登録済みの管理者アカウントでログインしてください。</p><form id="admin-login-form"><div id="admin-login-fields"></div><button id="admin-login-submit" type="submit">ログイン</button></form><p id="admin-login-message" role="status" aria-live="polite">認証を確認しています…</p></div></section>
 <header class="topbar">
 <div>
 <p class="app-kicker">卒業研究・管理用</p>
-<h1>駐車場マップ管理</h1>
+<h1>駐車場管理システム</h1>
 </div>
 <div class="topbar-actions">
 <button id="undo-button" title="Ctrl / ⌘ Z" type="button">↶ 取り消す</button><button id="redo-button" title="Ctrl / ⌘ Shift Z" type="button">↷ やり直す</button>
@@ -58,6 +62,8 @@
 </header>
 <p aria-live="polite" id="local-save-status" role="status"></p>
 
+<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">マップ管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">駐車場監視</button></div><button type="button" id="admin-transfer-open">PC移行・ダウンロード</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
+<section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2><p id="admin-mode-description"></p></div><div id="admin-mode-content"></div></section>
 <main class="admin-layout">
 <!-- 左ペイン：編集対象施設の選択と、新しいオブジェクトの追加を行う。 -->
 <aside aria-label="オブジェクト追加" class="left-panel">
@@ -80,7 +86,7 @@
 <details class="palette-section"><summary>ユーザーアプリへ自動反映</summary>
 
 <p class="muted" id="cloud-sync-status">クラウド連携は未設定です。</p>
-<label class="field-label" for="cloud-email">管理者メール</label>
+<label class="field-label" for="cloud-email">ログインID（メールアドレス）</label>
 <input autocomplete="username" id="cloud-email" placeholder="管理者メール" type="email"/>
 <label class="field-label" for="cloud-password">パスワード</label>
 <input autocomplete="current-password" id="cloud-password" placeholder="パスワード" type="password"/>
@@ -92,6 +98,52 @@
 </div>
 <p class="muted">ログイン中は編集内容を約1秒後に自動保存します。</p>
 </details>
+<details class="palette-section" id="vision-control-panel">
+<summary>画像・動画・リアルタイム判定の管理</summary>
+<p id="vision-connection" role="status">研究PCとの接続を確認中</p>
+<div id="vision-controls" hidden>
+<label>入力設定<select id="vision-profile">
+<option value="usb">自宅・USBカメラ</option><option value="camo">自宅・Camo</option>
+<option value="home_video">自宅・録画専用</option><option value="nikko_video">道の駅日光・録画専用</option>
+</select></label>
+<p id="vision-profile-status" class="muted"></p>
+<div class="vision-camera-settings">
+<label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
+<label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
+<button type="button" id="vision-register">選択施設の区画・入力を登録</button>
+<fieldset><legend>歩行者出入口の登録・集計（TrackTrack）</legend>
+<p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>
+<label class="check-row"><input id="vision-gate-enabled" type="checkbox">歩行者通過を集計</label>
+<label>ライン始点 x,y<input id="vision-gate-a" type="text" placeholder="0.2,0.5"></label>
+<label>ライン終点 x,y<input id="vision-gate-b" type="text" placeholder="0.8,0.5"></label>
+<label>施設内側の点 x,y<input id="vision-gate-inside" type="text" placeholder="0.5,0.7"></label>
+<button type="button" id="vision-gate-photo" disabled>元映像で出入口の3点を指定</button>
+<p id="vision-gate-guide" role="status" class="muted">一度テスト判定を開始すると元映像を取得できます。停止後に保存してください。</p>
+<img id="vision-gate-image" alt="出入口位置登録用の元映像" hidden style="width:100%;height:auto;cursor:crosshair">
+<button type="button" id="vision-gate-load">保存済みの出入口設定を読み込む</button>
+<button type="button" id="vision-gate-save">出入口と営業時間を登録</button>
+<p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
+</fieldset>
+</div>
+<label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
+<div class="vision-camera-settings">
+<button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
+<p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
+</div>
+<section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p></section>
+<label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
+<label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
+<label class="check-row"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
+<p id="vision-auth" hidden class="muted">現在ログイン中の管理者認証を使用します。再入力は不要です。</p>
+<p class="muted">録画と実カメラの施設IDは分離します。静止画は停車の継続確認ができないため、案内データにしません。公開の切替は下の空き状況パネルを使用します（録画実演は既存の自動切替）。</p>
+<button type="button" id="vision-start">判定を開始</button>
+<button type="button" id="vision-stop">判定を停止</button>
+<p id="vision-job" role="status" aria-live="polite"></p>
+<p id="vision-approval-message" role="status"></p>
+<button type="button" id="vision-approve" hidden>映像と区画の一致を確認・続行</button>
+<img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">
+<pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre>
+</div></details>
 <!-- カメラ連携の状態。公開は明示的な管理者操作だけで変更する。 -->
 <details class="palette-section" id="live-monitor-panel">
 <summary>カメラによる空き状況・車両追跡</summary>
@@ -548,5 +600,6 @@
     <p>JSONの保存だけではYOLOの監視設定・利用者アプリに反映しません。実映像への重ね合わせ確認が必要です。</p>
   </details>
 </dialog>
+<dialog id="admin-transfer-dialog" aria-labelledby="admin-transfer-title"><div class="admin-mode-heading"><h2 id="admin-transfer-title">PC移行・必要ファイルのダウンロード</h2><button type="button" id="admin-transfer-close">閉じる</button></div><p>新しいPCでも同じ管理者IDでログインすると、クラウド上のマップが読み込まれます。</p><div class="admin-transfer-grid"><section><h3>アプリ一式（ソースコード）</h3><p>管理者アプリ、YOLO処理、設定例、依存関係、起動手順。</p><a href="https://github.com/t21j075dz-alt/parking-guide-admin/archive/refs/heads/main.zip" target="_blank" rel="noopener">最新版ソースZIP</a></section><section><h3>現在の研究PCの判定環境</h3><p>登録済み設定・検出モデル・アプリ・移行手順をZIPにまとめます。パスワード、認証トークン、元動画、写真、個人情報を含む記録は除外します。</p><button type="button" id="admin-transfer-download">判定環境ZIPを作成・ダウンロード</button><button type="button" id="admin-transfer-map-backup">初回同期前の端末マップを保存</button><p id="admin-transfer-status" role="status"></p></section></div><p>移行先ではPython環境を再構築し、カメラ番号・画角・動画ファイルのパスを確認してください。ZIPは公開しないでください。</p></dialog>
 </body>
 </html>

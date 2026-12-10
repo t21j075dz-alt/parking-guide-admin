@@ -428,6 +428,8 @@ const state = {
    */
   viewScale: 1,
   remoteAccessToken: null,
+  remoteRefreshToken: null,
+  remoteExpiresAt: 0,
   remoteSyncTimers: new Map(),
   remoteSyncQueues: new Map(),
   localRevision: 0,
@@ -3438,6 +3440,34 @@ function updateCloudStatus(message = null) {
   }
 }
 
+async function checkAdminPermission(token) {
+  const config=getRemoteConfig();
+  const r=await fetch(config.url+"/rest/v1/rpc/parking_admin_authorized",{
+    method:"POST",headers:{apikey:config.publishableKey,Authorization:"Bearer "+token,"Content-Type":"application/json"},body:"{}",signal:AbortSignal.timeout(10000)});
+  return r.ok && await r.json() === true;
+}
+let refreshAdminPending=null;
+async function refreshAdminAccess() {
+  if (!state.remoteAccessToken) return null;
+  if (!state.remoteRefreshToken || Date.now()+120000<state.remoteExpiresAt) return state.remoteAccessToken;
+  if (refreshAdminPending) return refreshAdminPending;
+  const revision=state.remoteSessionRevision;
+  const config=getRemoteConfig();
+  refreshAdminPending=(async()=>{
+    try {
+      const r=await fetch(config.url+"/auth/v1/token?grant_type=refresh_token",{method:"POST",headers:{apikey:config.publishableKey,"Content-Type":"application/json"},body:JSON.stringify({refresh_token:state.remoteRefreshToken}),signal:AbortSignal.timeout(10000)});
+      if(!r.ok) throw Error("refresh failed");
+      const d=await r.json();
+      if(!d.access_token || !await checkAdminPermission(d.access_token)) throw Error("permission denied");
+      if(revision!==state.remoteSessionRevision) return null;
+      state.remoteAccessToken=d.access_token; state.remoteRefreshToken=d.refresh_token; state.remoteExpiresAt=Date.now()+Number(d.expires_in||3600)*1000;
+      try {sessionStorage.setItem("parkingAdminRemoteToken",d.access_token);} catch {}
+      return d.access_token;
+    } catch {if(revision===state.remoteSessionRevision) remoteLogout();return null;}
+    finally {refreshAdminPending=null;}
+  })();
+  return refreshAdminPending;
+}
 /** Supabase Authにメール・パスワードでログインする。 */
 async function remoteLogin() {
   const config = getRemoteConfig();
@@ -3471,14 +3501,25 @@ async function remoteLogin() {
       return;
     }
 
+    if (!await checkAdminPermission(data.access_token)) {
+      updateCloudStatus("管理者権限がありません。管理者として登録されたアカウントを使用してください。");
+      return;
+    }
+    if (sessionRevision !== state.remoteSessionRevision) return;
     state.remoteAccessToken = data.access_token;
+    state.remoteRefreshToken = data.refresh_token || null;
+    state.remoteExpiresAt = Date.now() + Number(data.expires_in || 3600)*1000;
     try {
       sessionStorage.setItem("parkingAdminRemoteToken", state.remoteAccessToken);
     } catch {
       // 保存が禁止されている環境では、このページを開いている間だけログインする。
     }
     elements.cloudPassword.value = "";
-    updateCloudStatus("ログインしました。以後の編集は自動反映されます。");
+    updateCloudStatus("ログインしました。クラウドデータを読み込んでいます。");
+    const loaded=await loadRemoteLayouts();
+    if (sessionRevision !== state.remoteSessionRevision) return;
+    if(!loaded){remoteLogout();updateCloudStatus("認証は成功しましたが、クラウドの初期読込に失敗しました。接続を確認して再ログインしてください。");return;}
+    document.dispatchEvent?.(new Event("parking:admin-auth"));
     // 管理者ログインが確認できた時点で全施設・既存店舗の音声を生成待ちへ登録。
     void window.ParkingAdminVoice?.requestBackfill?.();
   } catch {
@@ -3555,8 +3596,7 @@ async function uploadLayoutByFacilityId(facilityId) {
     }
 
     if (response.status === 401) {
-      state.remoteAccessToken = null;
-      try { sessionStorage.removeItem("parkingAdminRemoteToken"); } catch {}
+      remoteLogout();
       updateCloudStatus("ログインの有効期限が切れました。もう一度ログインしてください。");
     } else {
       updateCloudStatus("クラウド保存に失敗しました。SupabaseのRLS設定を確認してください。");
@@ -3626,9 +3666,13 @@ async function loadRemoteLayouts() {
       updateCloudStatus("読み込み中に編集されたため反映を中止しました。編集を保存してから再読込してください。");
       return;
     }
+    // Keep a recovery snapshot before replacing any locally edited map.
+    try { if(Object.keys(state.layouts).length) localStorage.setItem("parkingAdminBeforeCloudLoad",JSON.stringify(state.layouts)); } catch {}
     rows.forEach((row) => {
       if (row?.facility_id && row.layout_data && Array.isArray(row.layout_data.objects)) {
-        state.layouts[row.facility_id] = row.layout_data;
+        const local=state.layouts[row.facility_id];
+        const privateMap=state.facilities.find(item=>item.id===row.facility_id)?.requiresLocalCalibration;
+        state.layouts[row.facility_id] = privateMap && local?.background && !row.layout_data.background ? {...row.layout_data,background:local.background} : row.layout_data;
       }
     });
     ensureLayout(state.facilityId);
@@ -3637,6 +3681,7 @@ async function loadRemoteLayouts() {
     persistLocalLayouts();
     render();
     updateCloudStatus(`クラウドから${rows.length}件読み込みました。`);
+    return true;
   } catch {
     if (sessionRevision === state.remoteSessionRevision) {
       updateCloudStatus("クラウドから読み込めませんでした。接続とレイアウトデータを確認してください。");
@@ -3662,10 +3707,13 @@ function restoreRemoteSession() {
 function remoteLogout() {
   state.remoteSessionRevision += 1;
   state.remoteAccessToken = null;
+  state.remoteRefreshToken = null;
+  state.remoteExpiresAt = 0;
   state.remoteSyncTimers.forEach(clearTimeout);
   state.remoteSyncTimers.clear();
   try { sessionStorage.removeItem("parkingAdminRemoteToken"); } catch {}
   updateCloudStatus("クラウドからログアウトしました。端末内の編集データは残っています。");
+  document.dispatchEvent?.(new Event("parking:admin-auth"));
 }
 
 

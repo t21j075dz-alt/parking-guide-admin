@@ -145,7 +145,9 @@ class AnnotatedRecordingTest(unittest.TestCase):
         self.assertEqual(len(fake_cv2.boxes), 2)
         written = " ".join(fake_cv2.texts)
         self.assertIn("space_002: OCCUPIED", written)
-        self.assertIn("car ID15 0.82 PARKED", written)
+        self.assertIn("car V15 0.82 PARKED", written)
+        self.assertEqual(fake_cv2.boxes[0][2], (0,0,255))
+        self.assertEqual(fake_cv2.boxes[1][2], (255,255,255))
         self.assertIn("person ID:CHECKING 0.76", written)
         self.assertIn("YOLO ANALYSIS AT", written)
 
