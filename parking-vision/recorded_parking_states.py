@@ -208,13 +208,11 @@ class RecordedParkingStateMachine:
         ambiguous = set()
 
         for detection in detections:
-            if (detection.get("monitored") is False
-                    or detection.get("night_verified") is False
-                    or detection.get("confidence", 0) < .35):
-                # An unverified car-like object cannot confirm a stall.
-                continue
+            if detection.get("monitored") is False:continue
             tid = detection.get("track_id")
-            if tid is None:
+            if detection.get("night_verified") is False or detection.get("confidence",0)<.35 or tid is None:
+                _, touched, _ = bottom_footprint_candidate(detection,zones,inside)
+                ambiguous.update(touched)
                 continue
             tid = int(tid)
             uid, touched, anchor = bottom_footprint_candidate(

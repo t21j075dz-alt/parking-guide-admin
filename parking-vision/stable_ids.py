@@ -81,7 +81,11 @@ class Remembered:
 class StableIdMatcher:
     """全検出に対し1対1で割り当てる。重複・入れ替わりを抑制。"""
 
-    def __init__(self, max_missing=12.0):
+    def __init__(self, max_missing=12.0, confirm_observations=1, confirm_seconds=0., new_confidence=.50):
+        self.confirm_observations=confirm_observations
+        self.confirm_seconds=confirm_seconds
+        self.new_confidence=new_confidence
+        self.pending={}
         self.max_missing = float(max_missing)
         self.next_id = 1
         self.last = {}
@@ -191,6 +195,7 @@ class StableIdMatcher:
             old.raw_id: sid for sid, old in self.last.items()
         }
 
+        self.pending={raw:p for raw,p in self.pending.items() if 0<=now-p[1]<=1.5}
         candidates = []
         observations = []
         mask_bridge_owners = {}
@@ -374,15 +379,28 @@ class StableIdMatcher:
                 # sufficient evidence. Already matched existing tracks
                 # may still survive temporary confidence dips.
                 confidence = record.get("confidence")
-                if confidence is not None and float(confidence) < .50:
+                eligible=record.get("id_eligible",True) and (confidence is None or float(confidence)>=self.new_confidence)
+                if not eligible:
+                    self.pending.pop(raw,None)
+                else:
+                    group=vehicle_group(record["name"])
+                    prev=self.pending.get(raw)
+                    if prev and prev[1]<now and prev[3]==group and hypot(record["point"][0]-prev[4][0],record["point"][1]-prev[4][1])<=.12:
+                        self.pending[raw]=(prev[0],now,prev[2]+1,group,record["point"])
+                    elif not prev or prev[1]!=now:
+                        self.pending[raw]=(now,now,1,group,record["point"])
+                pending=self.pending.get(raw)
+                if not eligible or not pending or pending[2]<self.confirm_observations or now-pending[0]<self.confirm_seconds:
                     record["raw_track_id"] = raw
                     record["id_reassociated"] = False
                     record["track_id"] = None
                     output.append(record)
                     continue
+                self.pending.pop(raw,None)
                 stable = self.next_id
                 self.next_id += 1
                 self.new_tracks += 1
+            if raw is not None:self.pending.pop(raw,None)
             previous_raw = self.last[stable].raw_id if stable in self.last else None
             reassociated = stable in self.last and raw is not None and raw != previous_raw
             if reassociated:

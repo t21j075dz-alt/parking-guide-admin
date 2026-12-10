@@ -20,7 +20,7 @@
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
 <script defer="" src="./admin.js?v=20261210-admin-login"></script>
 <script defer="" src="./recording-demo.js?v=20261030-home-experiment-modes-1"></script>
-<script defer src="./admin-vision-control.js?v=20261210-production"></script>
+<script defer src="./admin-vision-control.js?v=20261210-precision"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -110,7 +110,7 @@
 <div class="vision-camera-settings">
 <label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
 <label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
-<button type="button" id="vision-register">選択施設の区画・入力を登録</button>
+<label>車両検出精度<select id="vision-quality"><option value="standard">標準 960px</option><option value="high" selected>高精度 1280px（推奨）</option><option value="maximum">遠方優先 1536px（高負荷）</option></select></label><button type="button" id="vision-register">選択施設の区画・入力・精度を登録</button><p class="muted">校正画面でBキーを押し、駐車場全体の四隅を指定してください。範囲未登録時は登録済み駐車区画内のみ集計します。</p>
 <fieldset><legend>歩行者出入口の登録・集計（TrackTrack）</legend>
 <p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>
 <label class="check-row"><input id="vision-gate-enabled" type="checkbox">歩行者通過を集計</label>

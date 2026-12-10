@@ -156,5 +156,6 @@
   "workspace-refinement.js",
   "parking-vision/admin_vision_bundle.py",
   "parking-vision/transfer-source-files.json",
-  "parking-vision/.gitignore"
+  "parking-vision/.gitignore",
+  "parking-vision/parking_scope.py"
 ]
