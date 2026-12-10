@@ -1,0 +1,11 @@
+# Google OAuth credentials and local research videos must never be committed
+credentials.json
+client_secret*.json
+token.json
+token-*.tmp
+ParkingResearchDrive/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
