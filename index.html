@@ -20,7 +20,7 @@
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
 <script defer="" src="./admin.js?v=20261210-okayama-nikko-1"></script>
 <script defer="" src="./recording-demo.js?v=20261030-home-experiment-modes-1"></script>
-<script defer src="./admin-vision-control.js?v=20261210-production"></script>
+<script defer src="./admin-vision-control.js?v=20261210-source-split"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -39,8 +39,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261112-code-cleanup-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261112-code-cleanup-1"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261210-production">
-<script defer src="./admin-modes.js?v=20261210-production"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261210-source-split">
+<script defer src="./admin-modes.js?v=20261210-source-split"></script>
 </head>
 <body data-admin-locked="true">
 <!-- 上部操作：テーマ、端末保存、バックアップ入出力をまとめる。 -->
@@ -63,7 +63,7 @@
 <p aria-live="polite" id="local-save-status" role="status"></p>
 
 <nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">マップ管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">駐車場監視</button></div><button type="button" id="admin-transfer-open">PC移行・ダウンロード</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
-<section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2><p id="admin-mode-description"></p></div><div id="admin-mode-content"></div></section>
+<section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2><p id="admin-mode-description"></p></div><div id="admin-source-nav" class="admin-source-nav" role="group" aria-label="映像の種類" hidden><button type="button" data-camera-source="live" aria-pressed="true"><strong>リアルタイムカメラ</strong><span>USB・Camo / 現在の状況</span></button><button type="button" data-camera-source="recorded" aria-pressed="false"><strong>録画映像</strong><span>保存動画・静止画 / 実験</span></button></div><p id="admin-source-description" class="admin-source-description" role="status"></p><div id="admin-mode-content"></div></section>
 <main class="admin-layout">
 <!-- 左ペイン：編集対象施設の選択と、新しいオブジェクトの追加を行う。 -->
 <aside aria-label="オブジェクト追加" class="left-panel">
@@ -101,7 +101,7 @@
 <p class="muted">ログイン中は編集内容を約1秒後に自動保存します。</p>
 </details>
 <details class="palette-section" id="vision-control-panel">
-<summary>画像・動画・リアルタイム判定の管理</summary>
+<summary id="vision-panel-title">リアルタイムカメラの管理</summary>
 <p id="vision-connection" role="status">研究PCとの接続を確認中</p>
 <div id="vision-controls" hidden>
 <label>入力設定<select id="vision-profile">
@@ -110,9 +110,9 @@
 </select></label>
 <p id="vision-profile-status" class="muted"></p>
 <div class="vision-camera-settings">
-<label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
-<label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
-<button type="button" id="vision-register">選択施設の区画・入力を登録</button>
+<label data-vision-source="live">カメラ番号（USB/Camo）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
+<label class="check-row" data-vision-source="live"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
+<label>車両検出精度<select id="vision-quality"><option value="standard">標準 960px</option><option value="high" selected>高精度 1280px（推奨）</option><option value="maximum">遠方優先 1536px（高負荷）</option></select></label><button type="button" id="vision-register">選択施設の区画・入力・精度を登録</button><p class="muted">校正画面でBキーを押し、駐車場全体の四隅を指定してください。範囲未登録時は登録済み駐車区画内のみ集計します。</p>
 <fieldset><legend>歩行者出入口の登録・集計（TrackTrack）</legend>
 <p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>
 <label class="check-row"><input id="vision-gate-enabled" type="checkbox">歩行者通過を集計</label>
@@ -127,17 +127,17 @@
 <p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
 </fieldset>
 </div>
-<label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
+<label data-vision-source="recorded">研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
 <div class="vision-camera-settings">
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
 </div>
-<section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p></section>
-<label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
+<section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row" data-vision-source="live"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" data-vision-source="live" style="white-space:pre-line"></p></section>
+<label id="vision-mode-field">判定方法<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
 <label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
-<label class="check-row"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
+<label class="check-row" data-vision-source="recorded"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
 <p id="vision-auth" hidden class="muted">現在ログイン中の管理者認証を使用します。再入力は不要です。</p>
-<p class="muted">録画と実カメラの施設IDは分離します。静止画は停車の継続確認ができないため、案内データにしません。公開の切替は下の空き状況パネルを使用します（録画実演は既存の自動切替）。</p>
+<p class="muted" id="vision-source-note">ライブ判定の送信・公開は明示操作で行います。</p>
 <button type="button" id="vision-start">判定を開始</button>
 <button type="button" id="vision-stop">判定を停止</button>
 <p id="vision-job" role="status" aria-live="polite"></p>
