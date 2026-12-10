@@ -6,7 +6,7 @@ import numpy as np
 from ultralytics import YOLO
 from monitor import load_config, infer_frame, classify_spaces, overlay, DEFAULT_TRACKER
 from admin_vision_contract import write_preview
-from parking_scope import in_scope, validate_scope, quality_image_size
+from parking_scope import in_scope, validate_scope, quality_image_size, inference_crop
 from stable_ids import FOUR_WHEEL
 
 def main():
@@ -24,7 +24,7 @@ def main():
     confidence = float(cfg.get("confidence", .35))
     vehicles, blockers = infer_frame(vehicle, obstacle, frame, confidence,
         cfg.get("tracker_file", DEFAULT_TRACKER), quality_image_size(cfg),
-        confidence, cfg.get("night_vision_mode", "auto"))
+        confidence, cfg.get("night_vision_mode", "auto"),crop=inference_crop(cfg,frame.shape))
     polygon=validate_scope(cfg.get("parking_monitor_polygon"),cfg["space_zones"])
     vehicles = [v for v in vehicles if v["confidence"] >= confidence and in_scope(v,cfg["space_zones"],polygon)]
     blockers = [b for b in blockers if in_scope(b,cfg["space_zones"],polygon)]

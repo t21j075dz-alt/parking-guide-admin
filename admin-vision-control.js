@@ -34,7 +34,7 @@
     if ($("mode").value !== "live") $("record-people").checked = false;
     $("record-people").disabled = $("mode").value !== "live" || running || busy;
     $("auth").hidden = !$("publish").checked;
-    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
+    for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","quality","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy;
     $("stop").disabled = !running || busy;
     $("approve").disabled = busy || !approvalId;
     $("gate-photo").disabled = busy || !gatePhotoReady;

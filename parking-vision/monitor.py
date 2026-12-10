@@ -36,7 +36,7 @@ from person_stability import PersonIdStabilizer
 from traffic_safety import CrowdSafetyMonitor
 from person_diagnostics import PersonDiagnosticRecorder
 from vehicle_zone import annotate_vehicle_zones, is_monitored_vehicle
-from parking_scope import validate_scope, in_scope, counted_vehicle, quality_image_size
+from parking_scope import validate_scope, in_scope, counted_vehicle, quality_image_size, inference_crop
 from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
@@ -526,7 +526,7 @@ class SupabaseWriter:
         )
 
 
-def detector_boxes(result, width: int, height: int, allowed: set[str]) -> list[dict]:
+def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0,0)) -> list[dict]:
     output = []
     if not result or result.boxes is None:
         return output
@@ -542,6 +542,9 @@ def detector_boxes(result, width: int, height: int, allowed: set[str]) -> list[d
         if name not in allowed:
             continue
         x1, y1, x2, y2 = bbox
+        x1,x2=x1+offset[0],x2+offset[0]
+        y1,y2=y1+offset[1],y2+offset[1]
+        bbox=[x1,y1,x2,y2]
         # 下辺中央を車両が地面に接している位置の近似として用いる。
         point = (min(1., max(0., (x1 + x2) / (2 * width))),
                  min(1., max(0., y2 / height)))
@@ -633,6 +636,9 @@ def classify_spaces(vehicles: list[dict], blockers: list[dict], zones: dict,
         is_parked = (parked_track_ids is None or
                      raw_id is not None and int(raw_id) in parked_track_ids)
         confirmed = vehicle.get("confirmed_parked_space")
+        if vehicle.get("in_count_area") is False:
+            uncertain.update(touched)
+            continue
         chosen = candidate or confirmed
         if is_parked and chosen:
             occupied.add(chosen)
@@ -656,20 +662,26 @@ def classify_spaces(vehicles: list[dict], blockers: list[dict], zones: dict,
 def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
                 tracker_file: str = DEFAULT_TRACKER, image_size: int = 960,
                 occupancy_confidence: float = 0.35,
-                night_vision_mode: str = "auto"):
+                night_vision_mode: str = "auto", crop=None):
     """モデルが使えるか確認し、車体底面判定で追跡する。"""
     height, width = frame.shape[:2]
     model_frame, _, _ = inference_frame(frame, mode=night_vision_mode)
+    offset=(0,0)
+    model_input=model_frame
+    if crop:
+        x1,y1,x2,y2=crop
+        model_input=model_frame[y1:y2,x1:x2]
+        offset=(x1,y1)
     results = vehicle_model.track(
-        model_frame, persist=True, tracker=tracker_file, conf=confidence,
+        model_input, persist=True, tracker=tracker_file, conf=confidence,
         imgsz=image_size, verbose=False,
     )
-    vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES)
+    vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES,offset)
     # Only the bottom of the vehicle detection box decides stall location.
     # Untrained Hough wheel-circle estimates are not executed.
     # 追跡器には低確信度の検出も渡すが、占有判定には最低限の信頼を求める。
     # IDの連続性向上のため、検出した車両そのものはここでは除外しない。
-    blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES)
+    blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES,offset)
                 if d["confidence"] >= occupancy_confidence]
     if obstacle_model:
         results_extra = obstacle_model.predict(model_frame, conf=confidence, verbose=False)
@@ -795,8 +807,8 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
     draw_text(f"YOLO ANALYSIS AT {stamp}", (12, height + 25), .58, (255, 255, 255), 2)
     draw_text(
-        f"CARS IN AREA: {sum(counted_vehicle(v) for v in vehicle_detections)}"
-        f" / CHECKING: {sum(1 for v in vehicle_detections if v.get('in_count_area',True) and v.get('name') not in TWO_WHEELS and not counted_vehicle(v))}   BLOCKERS: {sum(1 for b in obstacles if b.get('in_count_area',True))}"
+        (f"IMAGE CAR CANDIDATES: {sum(1 for v in vehicle_detections if v.get('static_image') and v.get('in_count_area',True) and v.get('name') not in TWO_WHEELS)}" if any(v.get("static_image") for v in vehicle_detections) else f"CARS IN AREA: {sum(counted_vehicle(v) for v in vehicle_detections)}") +
+        f" / CHECKING: {sum(1 for v in vehicle_detections if not v.get('static_image') and v.get('in_count_area',True) and v.get('name') not in TWO_WHEELS and not counted_vehicle(v))}   BLOCKERS: {sum(1 for b in obstacles if b.get('in_count_area',True))}"
         "   BLUE=drive RED=parked ORANGE=in/out WHITE=person GREEN=2-wheel",
         (12, height + 50), .48,
     )
@@ -1188,6 +1200,7 @@ def main():
                 image_size=quality_image_size(config),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
+                crop=inference_crop(config,frame.shape),
             )
             if segmentation_model is not None:
                 segmentation_frame, _, _ = inference_frame(
@@ -1268,6 +1281,9 @@ def main():
                 scoped = in_scope(vehicle,zones,parking_polygon)
                 vehicle["in_count_area"] = scoped
                 vehicle["id_eligible"] = scoped
+                if not scoped:
+                    vehicle["zone_candidate"]=None
+                    # Keep touched zones as uncertain evidence, not an occupied claim.
                 # Keep nearby approach/departure evidence internally, never count it.
                 relevant = scoped or is_monitored_vehicle(
                     vehicle, zones, inside, config.get("entry_zone", []),

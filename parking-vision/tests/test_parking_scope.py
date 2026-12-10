@@ -27,3 +27,13 @@ class ScopeTests(unittest.TestCase):
         self.assertEqual(m.update([car(70)],1.01)[0]["track_id"],1)
         self.assertEqual(m.update([car(70,False)],1.2)[0]["track_id"],1)
         self.assertEqual(m.next_id,2)
+
+    def test_fixed_crop_keeps_gate_and_approach(self):
+        from parking_scope import inference_crop
+        c={"space_zones":{"a":[[.4,.3],[.5,.3],[.5,.4],[.4,.4]]},"pedestrian_gate":{"enabled":True,"a":[.55,.5],"b":[.65,.5],"inside":[.6,.4]}}
+        x1,y1,x2,y2=inference_crop(c,(1080,1920,3))
+        self.assertLess(x1,.4*1920)
+        self.assertGreater(x2,.65*1920)
+        self.assertGreater(y2,.5*1080)
+        c["detection_quality"]="standard"
+        self.assertIsNone(inference_crop(c,(1080,1920,3)))

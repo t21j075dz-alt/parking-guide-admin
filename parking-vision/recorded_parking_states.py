@@ -220,7 +220,9 @@ class RecordedParkingStateMachine:
             )
             if anchor is None:
                 continue
-            if self.geometry_fusion is not None:
+            if detection.get("in_count_area") is False:
+                uid=None
+            elif self.geometry_fusion is not None:
                 uid, touched, basis = self.geometry_fusion.resolve(
                     detection, uid, touched, now)
                 detection["demo_geometry_basis"] = basis
