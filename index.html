@@ -20,7 +20,7 @@
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
 <script defer="" src="./admin.js?v=20261211-coverage-1"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
-<script defer src="./admin-vision-control.js?v=20261211-recording-tab-1"></script>
+<script defer src="./admin-vision-control.js?v=20261211-calibration-fix-1"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -168,6 +168,7 @@
 <button type="button" id="vision-start">判定を開始</button>
 <button type="button" id="vision-stop">判定を停止</button>
 <p id="vision-job" role="status" aria-live="polite"></p>
+<p id="vision-action-error" role="alert" style="color:var(--danger, #b91c1c)"></p>
 <p id="vision-approval-message" role="status"></p>
 <button type="button" id="vision-approve" hidden>映像と区画の一致を確認・続行</button>
 <img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">

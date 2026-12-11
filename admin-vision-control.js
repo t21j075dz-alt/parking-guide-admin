@@ -8,6 +8,7 @@
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
   let activeProfile = null;
+  let lastMode = "";
   let gatePhotoUrl = "", gateStep = 0, gatePhotoReady = false, gatePhotoProfile = "";
   const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
   async function api(action, body, timeout=10000) {
@@ -41,7 +42,7 @@
     $("record-people").disabled = $("mode").value !== "live" || running || busy;
     $("auth").hidden = !$("publish").checked;
     for (const id of ["start","register","calibrate","profile","camera","external","media","mode","loop","gate-enabled","gate-a","gate-b","gate-inside","gate-save","gate-load"]) $(id).disabled = running || busy || driveBusy;
-    $("stop").disabled = !running || busy;
+    $("stop").disabled = !running || busy || lastMode === "calibrate" || lastMode === "image";
     $("approve").disabled = busy || !approvalId;
     $("gate-photo").disabled = busy || !gatePhotoReady;
     driveSync();
@@ -50,6 +51,7 @@
     const status = await api("status");
     running = status.running;
     activeProfile = running ? status.profile : null;
+    lastMode = status.mode;
     profiles = status.profiles;
     gatePhotoReady = status.gate_preview && status.profile === $("profile").value;
     if (gatePhotoProfile && gatePhotoProfile !== $("profile").value) {
@@ -62,9 +64,13 @@
     $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : !people.persistent ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
     $("history").textContent = (p.history || []).length ? "営業日別・このカメラ（直近30記録日）\n" + p.history.map(r=>r.day+"：入 "+r.entered+" / 退 "+r.exited).join("\n") : "営業日別の保存記録なし";
     $("profile-status").textContent = p.registered ? p.cameraId + " / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
-    $("job").textContent = running ? "実行中：" + status.mode + " / " + status.profile :
+    $("job").textContent = running ? (status.mode === "calibrate" ? "校正実行中：別ウィンドウで区画を登録し、Qで保存／Escで終了してください。" : "実行中：" + status.mode + " / " + status.profile) :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
     $("log").textContent = status.log.join("\n");
+    if (status.mode === "calibrate" && status.exit !== null && status.exit !== 0 && !$("action-error").textContent) {
+      $("action-error").textContent = "校正が異常終了しました。処理ログを確認してください。";
+      $("log").closest("details").open = true;
+    }
     const nextApproval = status.approval || null;
     if (nextApproval?.id !== approvalId) approvalId = null;
     $("approve").hidden = !nextApproval;
@@ -90,10 +96,16 @@
   async function act(action, build) {
     if (busy || driveBusy) return;
     busy = true; sync();
+    $("action-error").textContent = "";
     try {
-      await api(action, build());
+      const payload = build();
+      if (payload.mode === "calibrate") {
+        $("log").closest("details").open = true;
+        $("job").textContent = "校正画面を起動しています…";
+      }
+      await api(action, payload);
       await refresh();
-    } catch (e) { $("job").textContent = e.message; }
+    } catch (e) { $("action-error").textContent = e.message; }
     finally { busy = false; sync(); }
   }
 
@@ -283,7 +295,7 @@
     if (!profile?.registered) throw new Error("先に区画と入力を登録してください");
     return {...context(),camera:profile.camera,external:true,gate:gateValue(),operations:ops};
   }));
-  $("calibrate").addEventListener("click", () => act("start", () => ({...context(),mode:"calibrate",media:validatedMedia()})));
+  $("calibrate").addEventListener("click", () => act("start", () => ({...context(true),mode:"calibrate",media:validatedMedia()})));
   $("start").addEventListener("click", () => {
     const recording = isRecording($("profile").value);
     if (recording !== ($("mode").value !== "live")) { $("job").textContent = "入力設定と判定モードを確認してください。"; return; }
