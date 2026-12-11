@@ -677,7 +677,7 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
 
 
 def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
-            segmentation_preview=False, segmentation_tracking=False):
+            segmentation_preview=False, segmentation_tracking=False, space_labels=None):
     """YOLOの認識結果を、研究発表で見返せる映像に描画する。
 
     検出の囲み・クラス名・信頼度・追跡ID・駐車状態を必ず区別する。
@@ -688,6 +688,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
 
     height, width = frame.shape[:2]
     phases = phases or {}
+    space_labels = space_labels or {}
     # 下部に説明帯を足し、白飛びした画像の上でも文字を読めるようにする。
     view = cv2.copyMakeBorder(
         frame.copy(), 0, 98, 0, 0, cv2.BORDER_CONSTANT, value=(22, 25, 29)
@@ -719,11 +720,11 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
             min_x, max_x = min(p[0] for p in points), max(p[0] for p in points)
             min_y, max_y = min(p[1] for p in points), max(p[1] for p in points)
             if max_x-min_x >= 26 and max_y-min_y >= 18:
-                label = uid.removeprefix("space_").lstrip("0") or "0"
+                label = space_labels.get(uid) or (uid.removeprefix("space_").lstrip("0") or "0")
                 center = ((min_x+max_x)//2-9, (min_y+max_y)//2+5)
                 draw_text(label, center, .38, color, 1)
         else:
-            draw_text(f"{uid}: {state}", points[0], .58, color, 2)
+            draw_text(f"{space_labels.get(uid, uid)}: {state}", points[0], .58, color, 2)
 
     for detection in vehicle_detections + obstacles:
         # Correct ONLY the drawn tracking box. All state calculations retain
@@ -1087,18 +1088,18 @@ def main():
                 # 先頭・中間・末尾の映像それぞれに区画を重ねて目視確認。
                 from import_nikko_map_alignment import verify_samples
                 if control is None:
-                    verify_samples(args.video, zones, (first_w, first_h))
+                    verify_samples(args.video, zones, (first_w, first_h), space_labels=config.get("space_labels"))
                 else:
                     from admin_vision_contract import approve_preview
                     verify_samples(args.video, zones, (first_w, first_h),
-                        approve=lambda view, message: approve_preview(control, view, cv2, message))
+                        approve=lambda view, message: approve_preview(control, view, cv2, message), space_labels=config.get("space_labels"))
             elif control is not None:
                 from admin_vision_contract import approve_preview
                 if not approve_preview(control, draw_demo_watermark(overlay(first_frame, zones,
-                        {uid: "unknown" for uid in zones}, [], []), cv2, 0), cv2,
+                        {uid: "unknown" for uid in zones}, [], [], space_labels=config.get("space_labels")), cv2, 0), cv2,
                         "録画冒頭の映像と区画が一致している場合のみ承認してください"):
                     return
-            elif not verify_overlay_with_operator(first_frame, zones, cv2):
+            elif not verify_overlay_with_operator(first_frame, zones, cv2, space_labels=config.get("space_labels")):
                 print(f"【実演中止】録画と{len(zones)}区画が一致しないため共有しません。")
                 return
             if nikko_replay:
@@ -1347,11 +1348,12 @@ def main():
                 annotated_frame, zones, statuses, vehicles, blockers,
                 phases, segmentation_preview=segmentation_model is not None,
                 segmentation_tracking=args.segmentation_tracking,
+                space_labels=config.get("space_labels"),
             )
             if video_mode:
                 from video_demo_support import draw_demo_phase_labels
                 annotated = draw_demo_phase_labels(
-                    annotated, cv2, zones, demo_phases
+                    annotated, cv2, zones, demo_phases, space_labels=config.get("space_labels")
                 )
                 annotated = draw_demo_watermark(
                     annotated, cv2, recording.frame_index / recording.fps

@@ -123,7 +123,7 @@ def video_info(video):
         source.release()
 
 
-def verify_samples(video, zones, dimensions, approve=None):
+def verify_samples(video, zones, dimensions, approve=None, space_labels=None):
     import cv2
     from monitor import overlay
     from video_demo_support import draw_demo_watermark
@@ -143,7 +143,7 @@ def verify_samples(video, zones, dimensions, approve=None):
                 raise ValueError("確認用の映像が読み取れません")
             if tuple(frame.shape[1::-1])!=tuple(dimensions):
                 raise ValueError("録画の途中で画像サイズが変わりました")
-            view=overlay(frame,zones,{uid:"unknown" for uid in zones},[],[])
+            view=overlay(frame,zones,{uid:"unknown" for uid in zones},[],[],space_labels=space_labels)
             view=draw_demo_watermark(view,cv2,index/fps)
             if approve is not None:
                 if not approve(view, f"日光録画：フレーム {index+1}/{count} の区画位置を確認してください"):

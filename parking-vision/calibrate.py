@@ -72,6 +72,9 @@ def main():
     if isinstance(source, str) and source.isdecimal():
         source = int(source)
     names = [str(uid) for uid in config.get("space_uids", [])]
+    space_labels = config.get("space_labels") or {}
+    def display_label(uid):
+        return str(space_labels.get(uid, uid))
     if not names:
         raise SystemExit("【中止】登録する駐車枠IDがありません")
 
@@ -163,7 +166,7 @@ def main():
                 points = [(round(p[0] * w), round(p[1] * h)) for p in polygon]
                 for a, b in zip(points, points[1:] + points[:1]):
                     cv2.line(view, a, b, (0, 160, 255), 3, cv2.LINE_AA)
-                labeled_line(view, uid, points[0])
+                labeled_line(view, display_label(uid), points[0])
 
             if clicked:
                 positions = [(round(p[0] * w), round(p[1] * h)) for p in clicked]
@@ -180,7 +183,7 @@ def main():
             white = whiteout_ratio(frame)
             alert = " WHITEOUT! Check exposure" if white > .25 else ""
             exposure = "auto / unknown" if manual is None else str(manual)
-            cv2.putText(view, f"{state} | Zone: {current_name()} | corners: {len(clicked)}/4",
+            cv2.putText(view, f"{state} | Zone: {display_label(current_name())} | corners: {len(clicked)}/4",
                         (12, h + 27), cv2.FONT_HERSHEY_SIMPLEX, .68, (255, 255, 255), 2)
             cv2.putText(view, f"Exposure: {exposure} | Bright white: {white*100:.0f}%{alert}",
                         (12, h + 53), cv2.FONT_HERSHEY_SIMPLEX, .56,
@@ -203,7 +206,7 @@ def main():
                 areas[label] = ordered
                 changed = True
                 clicked.clear()
-                print(f"【登録】{label}（四隅を自動で正しい順序に並べました）")
+                print(f"【登録】{display_label(label)} [{label}]（四隅を自動で正しい順序に並べました）")
                 if phase == "spaces":
                     mode += 1
                     if mode >= len(names):

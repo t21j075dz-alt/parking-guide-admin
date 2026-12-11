@@ -57,12 +57,12 @@ def draw_demo_watermark(view, cv2, elapsed):
     return view
 
 
-def verify_overlay_with_operator(frame, zones, cv2):
+def verify_overlay_with_operator(frame, zones, cv2, space_labels=None):
     """Never start a demo publish before a visual check of the video itself."""
     from monitor import overlay
 
     view = overlay(frame, zones,
-                   {uid: "unknown" for uid in zones}, [], [])
+                   {uid: "unknown" for uid in zones}, [], [], space_labels=space_labels)
     view = draw_demo_watermark(view, cv2, 0)
     window = f"RECORDED VIDEO - check {len(zones)} zones (S=OK Q=cancel)"
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
@@ -81,7 +81,7 @@ def verify_overlay_with_operator(frame, zones, cv2):
         cv2.destroyWindow(window)
 
 
-def draw_demo_phase_labels(view, cv2, zones, phases):
+def draw_demo_phase_labels(view, cv2, zones, phases, space_labels=None):
     """Show intuitive Japanese labels in recorded-demo frames.
 
     OpenCV's default font cannot draw Japanese. Windows fonts + Pillow
@@ -104,6 +104,7 @@ def draw_demo_phase_labels(view, cv2, zones, phases):
         cv2.putText(view,line,(12,view.shape[0]-10),cv2.FONT_HERSHEY_SIMPLEX,
                     .53,(255,255,255),1,cv2.LINE_AA)
         return view
+    space_labels = space_labels or {}
     placements = []
     for uid, polygon in zones.items():
         phase = (phases or {}).get(uid, "unknown")
@@ -124,7 +125,7 @@ def draw_demo_phase_labels(view, cv2, zones, phases):
         canvas = Image.fromarray(cv2.cvtColor(view, cv2.COLOR_BGR2RGB))
         painter = ImageDraw.Draw(canvas)
         for uid, phase, px, py in placements:
-            label = f"{uid}: {DISPLAY_PHASES.get(phase, '確認中')}"
+            label = f"{space_labels.get(uid, uid)}: {DISPLAY_PHASES.get(phase, '確認中')}"
             area = painter.textbbox((px+5, py+2), label, font=font)
             painter.rectangle((px, py, min(width-1, area[2]+9),
                                min(height-1, area[3]+6)), fill=(22, 30, 42))
@@ -136,7 +137,7 @@ def draw_demo_phase_labels(view, cv2, zones, phases):
             "stopped": "STOPPED", "exiting": "EXITING", "unknown": "CHECKING"
         }
         for uid, phase, px, py in placements:
-            label = f"{uid}: {english.get(phase, 'CHECKING')}"
+            label = f"{space_labels.get(uid, uid)}: {english.get(phase, 'CHECKING')}"
             cv2.rectangle(view, (px, py-24), (min(width-1, px+260), py+8),
                           (22, 30, 42), -1)
             cv2.putText(view, label, (px+5, py), cv2.FONT_HERSHEY_SIMPLEX,

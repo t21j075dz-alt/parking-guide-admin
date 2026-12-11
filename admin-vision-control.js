@@ -30,10 +30,16 @@
     const source=profiles[profile]?.cameraId || defaults[profile];
     const range=layout.cameraRanges?.find(c=>c.id===source);
     if(register && layout.cameraRanges && !range?.spaces.length)throw new Error(source+" の監視範囲を設定してください。");
-    const ids = (layout.objects || []).filter(o => o.objectType === "parkingSpace"
-      && o.cameraCoverage !== "outside" && (!register || (o.status!=="unavailable" && (!range||range.spaces.includes(o.uid))))).map(o => o.uid);
+    const spaces = (layout.objects || []).filter(o => o.objectType === "parkingSpace"
+      && o.cameraCoverage !== "outside" && (!register || (o.status!=="unavailable" && (!range||range.spaces.includes(o.uid)))));
+    const ids = spaces.map(o => o.uid);
+    const labels = Object.fromEntries(spaces.map(o => {
+      const group = String(o.spaceGroup || "").normalize("NFKC").trim().replace(/(?:区画|列)$/u, "");
+      const number = String(o.spaceNumber ?? "").normalize("NFKC").trim().replace(/^0+(?=\d)/, "");
+      return [o.uid, /^\d{1,8}$/.test(number) && /^[A-Za-z0-9_-]{0,8}$/.test(group) ? (group ? group + "-" : "") + number : o.uid];
+    }));
     if (!ids.length) throw new Error("管理マップに駐車区画を登録してください");
-    return {profile, facility:layout.facilityId, ids};
+    return {profile, facility:layout.facilityId, ids, labels};
   }
   function sync() {
     if ($("mode").value === "image") $("publish").checked = false;

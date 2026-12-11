@@ -115,6 +115,10 @@ def register(profile, data):
     if isinstance(data.get("operations"),dict):
         config["pedestrian_operations"] = data["operations"]
     config["space_uids"] = ids
+    labels = data.get("labels", config.get("space_labels", {}))
+    if not isinstance(labels, dict):
+        raise ValueError("区画表示番号が不正です")
+    config["space_labels"] = {uid: labels[uid] for uid in ids if isinstance(labels.get(uid), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", labels[uid])}
     config["space_zones"] = {uid: zone for uid, zone in config.get("space_zones", {}).items() if uid in ids}
     config["initially_confirmed_empty_uids"] = [uid for uid in config.get("initially_confirmed_empty_uids", []) if uid in config["space_zones"]]
     config["allow_unverified_initial_empty"] = False

@@ -30,7 +30,7 @@ def main():
     # A single image cannot establish stationary vehicles or verify vacancy.
     result = {uid: ("unknown" if value in ("available", "occupied") else value)
               for uid, value in result.items()}
-    write_preview(Path(a.output), overlay(frame, cfg["space_zones"], result, vehicles, blockers), cv2)
+    write_preview(Path(a.output), overlay(frame, cfg["space_zones"], result, vehicles, blockers, space_labels=cfg.get("space_labels")), cv2)
     print("画像判定完了（停車・空きの確定なし、クラウド送信なし）")
     print("検出車両候補:", len(vehicles), "障害物候補:", len(blockers))
     print(" / ".join(uid + "=" + value for uid, value in result.items()))
