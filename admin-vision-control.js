@@ -7,6 +7,7 @@
     return;
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
+  let activeProfile = null;
   let gatePhotoUrl = "", gateStep = 0, gatePhotoReady = false, gatePhotoProfile = "";
   const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
   async function api(action, body, timeout=10000) {
@@ -48,6 +49,7 @@
   async function refresh() {
     const status = await api("status");
     running = status.running;
+    activeProfile = running ? status.profile : null;
     profiles = status.profiles;
     gatePhotoReady = status.gate_preview && status.profile === $("profile").value;
     if (gatePhotoProfile && gatePhotoProfile !== $("profile").value) {
@@ -67,7 +69,7 @@
     if (nextApproval?.id !== approvalId) approvalId = null;
     $("approve").hidden = !nextApproval;
     $("approval-message").textContent = nextApproval?.description || "";
-    if (status.preview) {
+    if (status.preview && (!running || status.profile === $("profile").value)) {
       const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(5000)});
       if (r.ok) {
         const next = URL.createObjectURL(await r.blob());
@@ -98,6 +100,14 @@
   // Drive actions reuse the loopback session and the existing Supabase admin token.
   const drive = id => document.getElementById("drive-"+id);
   let driveBusy=false, driveRows=[], cloudSelection=null;
+  const isRecording = profile => ["home_video","nikko_video"].includes(profile);
+  window.ParkingVisionWorkspace = {
+    canSwitch(recording) {
+      if (busy || driveBusy) return recording === isRecording($("profile").value);
+      return !running || recording === isRecording(activeProfile || $("profile").value);
+    },
+    activeProfile() { return activeProfile; }
+  };
   const driveActions=["credentials","connect","disconnect","pick","captured","upload","list","refresh","download","delete","clear-cache"];
   function driveContext(){
     const ctx=context();
@@ -275,6 +285,8 @@
   }));
   $("calibrate").addEventListener("click", () => act("start", () => ({...context(),mode:"calibrate",media:validatedMedia()})));
   $("start").addEventListener("click", () => {
+    const recording = isRecording($("profile").value);
+    if (recording !== ($("mode").value !== "live")) { $("job").textContent = "入力設定と判定モードを確認してください。"; return; }
     if ($("publish").checked && !confirm("選択した施設へ判定データを送信します。録画は実際の空きではありません。開始しますか？")) return;
     if ($("record-people").checked && !confirm("出入口ラインと内側方向は実映像で確認済みですか？営業中の通過を日別統計に保存します。")) return;
     act("start", () => ({...context(),mode:$("mode").value,media:validatedMedia(),publish:$("publish").checked,recordPeople:$("record-people").checked,loop:$("loop").checked}));

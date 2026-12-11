@@ -122,10 +122,14 @@
       ],
       [
         "研究PCでの操作",
-        "「駐車場_管理者アプリを開始.cmd」を実行して、カメラや録画の入力を登録します。管理用の写真は5秒ごとに更新します。",
+        "「駐車場_管理者アプリを開始.cmd」を実行して、実カメラの入力を登録します。管理用の写真は5秒ごとに更新します。",
         "On the processing PC",
-        "Run 駐車場_管理者アプリを開始.cmd to register a camera or recording. Administrator photos refresh every five seconds.",
+        "Run 駐車場_管理者アプリを開始.cmd to register a live camera. Administrator photos refresh every five seconds.",
       ],
+    ],
+    experiment: [
+      ["録画の判定", "対象施設と録画専用入力を選び、PC内またはGoogle Driveの動画を指定します。区画を登録・校正し、送信OFFで判定を開始してください。", "Recording detection", "Select the facility and recording profile, choose a local or Drive video, register and calibrate spaces, then run without publishing."],
+      ["録画デモ", "解析済みCSVから過去の区画状態を再生するリンクを作成できます。録画は現在の空き状況ではありません。", "Recording demo", "Create a playback link from an analyzed CSV. Recordings do not represent current availability."],
     ],
     monitor: [
       [
@@ -146,7 +150,7 @@
     document.getElementById("help-title").textContent = title;
     const content = document.getElementById("help-content");
     content.replaceChildren();
-    for (const [ja, body, english, description] of topics[key]) {
+    for (const [ja, body, english, description] of (topics[key] || topics.map)) {
       const h = document.createElement("h3"),
         p = document.createElement("p");
       h.textContent = t(ja, english);
@@ -186,7 +190,9 @@
           ? "ranges"
           : id === "live-monitor-panel"
             ? "monitor"
-            : "camera",
+            : id === "recording-demo-panel" || (id === "vision-control-panel" && document.body.dataset.adminMode === "experiment")
+              ? "experiment"
+              : "camera",
         summary.textContent.replace("?", ""),
       );
     };

@@ -14,13 +14,13 @@
 <!-- 自動反映設定 → 施設データ → 管理画面本体の順で読み込む。 -->
 <script defer="" src="./sync-config.js"></script>
 <script defer="" src="./facility-catalog.js?v=20261210-okayama-nikko-1"></script>
-<script defer="" src="./admin-i18n.js?v=20261211-coverage-1"></script>
+<script defer="" src="./admin-i18n.js?v=20261211-recording-tab-1"></script>
 <script defer src="./voice-speech-readings.js?v=20261210-okayama-nikko-1"></script>
 <script defer src="./voice-guide-scripts.js?v=20261113-complete-guidance-1"></script>
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
 <script defer="" src="./admin.js?v=20261211-coverage-1"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
-<script defer src="./admin-vision-control.js?v=20261211-drive-1"></script>
+<script defer src="./admin-vision-control.js?v=20261211-recording-tab-1"></script>
 <link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -38,9 +38,9 @@
 <link href="./admin-camera-shortcuts.css?v=20261211-coverage-1" rel="stylesheet"/>
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
-<script defer src="./workspace-refinement.js?v=20261211-coverage-1"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261211-coverage-1">
-<script defer src="./admin-modes.js?v=20261211-coverage-1"></script>
+<script defer src="./workspace-refinement.js?v=20261211-recording-tab-1"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261211-recording-tab-1">
+<script defer src="./admin-modes.js?v=20261211-recording-tab-1"></script>
 <script defer src="./camera-ranges.js?v=20261211-coverage-1"></script>
 </head>
 <body data-admin-locked="true">
@@ -64,7 +64,7 @@
 </header>
 <p aria-live="polite" id="local-save-status" role="status"></p>
 
-<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">区画管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">空き状況</button></div><button type="button" id="admin-transfer-open">PC移行</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
+<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">区画管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">空き状況</button><button type="button" data-admin-mode="experiment" aria-pressed="false">実験録画判定</button></div><button type="button" id="admin-transfer-open">PC移行</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
 <section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2></div><div id="admin-mode-content"></div></section>
 <main class="admin-layout">
 <!-- 左ペイン：編集対象施設の選択と、新しいオブジェクトの追加を行う。 -->
@@ -117,8 +117,8 @@
 </select></label>
 <p id="vision-profile-status" class="muted"></p>
 <div class="vision-camera-settings">
-<label>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
-<label class="check-row"><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
+<label data-vision-live-only>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
+<label class="check-row" data-vision-live-only><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
 <button type="button" id="vision-register">選択施設の区画・入力を登録</button>
 <details><summary>歩行者の出入口</summary>
 <p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>
@@ -134,8 +134,8 @@
 <p class="muted">選択施設の営業時間・休業設定を登録時に取り込みます。未登録・休業時は営業集計しません。録画や保存OFFのテストは営業集計に加えません。</p>
 </details>
 </div>
-<label>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
-<details id="drive-recordings-panel">
+<label data-vision-recording-only>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
+<details id="drive-recordings-panel" data-vision-recording-only>
 <summary>録画データ（Google Drive）</summary>
 <p class="muted" id="drive-connection" role="status">初回はGoogleアカウントを連携してください。</p>
 <details><summary>接続設定・使い方</summary>
@@ -159,12 +159,12 @@
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
 </div>
-<section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row"><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p id="vision-history" style="white-space:pre-line"></p></section>
+<section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row" data-vision-live-only><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p data-vision-live-only id="vision-history" style="white-space:pre-line"></p></section>
 <label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
 <label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
-<label class="check-row"><input id="vision-loop" type="checkbox">録画を繰り返す</label>
+<label class="check-row" data-vision-recording-only><input id="vision-loop" type="checkbox">録画を繰り返す</label>
 <p id="vision-auth" hidden class="muted">現在ログイン中の管理者認証を使用します。再入力は不要です。</p>
-<p class="muted">録画と実カメラの施設IDは分離します。静止画は停車の継続確認ができないため、案内データにしません。公開の切替は下の空き状況パネルを使用します（録画実演は既存の自動切替）。</p>
+<p class="muted" data-vision-recording-only><strong>録画は過去の実験データです。現在の空き状況ではありません。</strong> 通常は送信せずに判定してください。実演の送信は確認してから開始します。静止画は送信できません。</p><p class="muted" data-vision-live-only>公開設定は空き状況タブで確認できます。</p>
 <button type="button" id="vision-start">判定を開始</button>
 <button type="button" id="vision-stop">判定を停止</button>
 <p id="vision-job" role="status" aria-live="polite"></p>

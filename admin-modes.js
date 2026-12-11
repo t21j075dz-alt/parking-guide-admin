@@ -28,12 +28,12 @@
     monitor: [
       "live-monitor-panel",
       "vision-control-panel",
-      "recording-demo-panel",
     ],
+    experiment: ["vision-control-panel", "recording-demo-panel"],
   };
   const nodes = new Map(),
     homes = new Map();
-  for (const id of new Set([...sections.camera, ...sections.monitor])) {
+  for (const id of new Set(Object.values(sections).flat())) {
     const node = $(id);
     if (!node) continue;
     const marker = document.createComment(id + " original position");
@@ -53,8 +53,52 @@
       $("cloud-email")?.focus();
     }
   }
+  const recordingProfiles = new Set(["home_video", "nikko_video"]);
+  const remembered = {live: "usb", recording: "home_video"};
+  function configureVision(next) {
+    if (next === "map") return true;
+    const recording = next === "experiment";
+    const profile = $("vision-profile"), mode = $("vision-mode");
+    const local = window.ParkingVisionWorkspace;
+    if (local && !local.canSwitch(recording)) {
+      alert("判定または録画転送を停止・完了してから、別の入力用タブへ切り替えてください。");
+      return false;
+    }
+    const wasRecording = recordingProfiles.has(profile.value);
+    const group = recording ? "recording" : "live";
+    remembered[wasRecording ? "recording" : "live"] = profile.value;
+    for (const opt of profile.options) {
+      opt.disabled = opt.hidden = recordingProfiles.has(opt.value) !== recording;
+    }
+    const active = local?.activeProfile();
+    if (active && recordingProfiles.has(active) === recording) {
+      profile.value = active;
+    } else if (wasRecording !== recording) {
+      profile.value = remembered[group];
+    }
+    for (const opt of mode.options) {
+      opt.disabled = opt.hidden = recording ? opt.value === "live" : opt.value !== "live";
+    }
+    if (wasRecording !== recording || (recording ? mode.value === "live" : mode.value !== "live")) {
+      mode.value = recording ? "video" : "live";
+      $("vision-publish").checked = false;
+      $("vision-record-people").checked = false;
+      $("vision-loop").checked = false;
+      $("vision-media").value = "";
+      $("vision-media").dispatchEvent(new Event("input"));
+    }
+    for (const node of document.querySelectorAll("[data-vision-recording-only]")) node.hidden = !recording;
+    for (const node of document.querySelectorAll("[data-vision-live-only]")) node.hidden = recording;
+    if (!recording) $("drive-recordings-panel").open = false;
+    if (!local?.activeProfile()) {
+      if (wasRecording !== recording) profile.dispatchEvent(new Event("change"));
+      mode.dispatchEvent(new Event("change"));
+    }
+    return true;
+  }
   function setMode(next) {
-    if (!["map", "camera", "monitor"].includes(next)) return;
+    if (!["map", "camera", "monitor", "experiment"].includes(next)) return;
+    if (!configureVision(next)) return;
     document.body.dataset.adminMode = next;
     for (const [id, node] of nodes) {
       homes.get(id).after(node);
@@ -75,7 +119,7 @@
     workspace.inert = next === "map";
     if (next !== "map") {
       $("admin-mode-title").textContent =
-        next === "camera" ? "カメラ管理" : "空き状況";
+        next === "camera" ? "カメラ管理" : next === "experiment" ? "実験録画判定" : "空き状況";
       for (const id of sections[next]) {
         const node = nodes.get(id);
         if (node) {

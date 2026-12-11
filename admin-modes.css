@@ -764,3 +764,8 @@ summary > .help-button {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+/* Recording experiments are a separate workspace; the controller remains shared. */
+#vision-control-panel [data-vision-recording-only][hidden],
+#vision-control-panel [data-vision-live-only][hidden] { display: none !important; }
+body[data-admin-mode="experiment"] .topbar :is(#undo-button,#redo-button,#save-button) { display: none; }

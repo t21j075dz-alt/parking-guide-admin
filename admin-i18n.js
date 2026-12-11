@@ -4,6 +4,7 @@ window.AdminI18n = (() => {
   const pairs = `区画管理|Spaces
 カメラ管理|Cameras
 空き状況|Availability
+実験録画判定|Recording experiments
 車両判定|Vehicle detection
 表示名|Display name
 送信元のカメラID|Source camera ID
