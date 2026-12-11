@@ -5,6 +5,7 @@
 (() => {
   "use strict";
   const core=window.ParkingCameraMapAlignment;
+  const labels=window.ParkingCameraLabels;
   const open=document.querySelector("#open-camera-map-alignment");
   const dialog=document.querySelector("#camera-map-alignment-dialog");
   if(!core||!open||!dialog)return;
@@ -62,6 +63,7 @@
     return (layout()?.objects||[]).filter(o=>o.objectType==="parkingSpace");
   }
   function currentSlot(){return usableSlots().find(o=>o.uid===activeUid)||null;}
+  function slotName(uid){return labels.name(usableSlots().find(o=>o.uid===uid)||{uid});}
   function showEditor(){
     editor.hidden=currentFacility!=="nikko-test-001";
     if(editor.hidden)return;
@@ -69,8 +71,7 @@
     for(const obj of usableSlots()){
       const item=document.createElement("option");
       item.value=obj.uid;
-      item.textContent=String(obj.spaceGroup||"")+
-        " "+String(obj.spaceNumber||obj.name||obj.uid)+" ("+obj.uid+")"+
+      item.textContent=labels.name(obj)+
         (obj.cameraCoverage==="outside"?"・画角外":"");
       slotSelect.append(item);
     }
@@ -88,7 +89,7 @@
       image.hidden||!image.naturalWidth;
     clearZoneButton.disabled=!slot||!Object.hasOwn(manualZones,slot.uid);
     editorHint.textContent=pendingCorners
-      ? "写真で"+activeUid+"の四隅を選択中（"+pendingCorners.length+"/4）。白線の角を順にクリックしてください。"
+      ? "写真で"+slotName(activeUid)+"の四隅を選択中（"+pendingCorners.length+"/4）。白線の角を順にクリックしてください。"
       : mode==="auto"
         ? "全体の位置合わせをします。区画ごとの修正には「ずれた枠だけ補正」を選んでください。"
         : !slot ? "管理マップに駐車枠を登録してください。"
@@ -229,7 +230,7 @@
       box.type="checkbox";
       box.checked=item.cameraCoverage==="outside";
       const name=document.createElement("span");
-      name.textContent=String(item.spaceNumber||item.name||item.uid)+"（"+item.uid+"）";
+      name.textContent=labels.name(item);
       label.append(box,name);
       coverageList.append(label);
       box.addEventListener("change",()=>{
@@ -285,7 +286,16 @@
     }
   }
 
+  const mapLabels=[], photoLabels=[];
+  const fitLabels=()=>{
+    labels.fit(map,mapLabels);
+    labels.fit(overlay,photoLabels);
+  };
+  const resize=new ResizeObserver(fitLabels);
+  resize.observe(map);
+  resize.observe(overlay);
   function draw(){
+    mapLabels.length=photoLabels.length=0;
     const current=layout();
     map.replaceChildren();overlay.replaceChildren();
     if(!current)return;
@@ -295,21 +305,20 @@
     zoom.textContent=showWholeMap?"区画を大きく表示":"地図全体を見る";
     zoom.setAttribute("aria-pressed",String(showWholeMap));
     map.append(svg("rect",{x:0,y:0,width,height,fill:"#e9eef2"}));
-    for(const item of current.objects||[]){
-      if(item.objectType!=="parkingSpace")continue;
+    const slots=new Map(usableSlots().map(item=>[item.uid,item]));
+    for(const item of slots.values()){
       try{
-        map.append(svg("polygon",{
-          points:core.parkingCorners(item).map(p=>p.join(",")).join(" "),
+        const corners=core.parkingCorners(item);
+        const selected=item.uid===activeUid&&enabledManual();
+        const shape=svg("polygon",{
+          points:corners.map(p=>p.join(",")).join(" "),
           fill:item.cameraCoverage==="outside"?"#acb4c0":"#92d9c3",
-          stroke:item.uid===activeUid&&enabledManual()?"#ff8b24":item.cameraCoverage==="outside"?"#606a7a":"#177a61",
-          "stroke-width":item.uid===activeUid&&enabledManual()?Math.max(3,width/500):Math.max(1,width/800),
+          stroke:selected?"#ff8b24":item.cameraCoverage==="outside"?"#606a7a":"#177a61",
+          "vector-effect":"non-scaling-stroke","stroke-width":selected?2.5:1.2,
           "data-slot-uid":item.uid
-        }));
-        const centerX=Number(item.x)+Number(item.width)/2;
-        const centerY=Number(item.y)+Number(item.height)/2;
-        const title=String(item.spaceNumber||item.uid).replace(/^0+/,"")||"0";
-        map.append(svg("text",{x:centerX,y:centerY,fill:"#174b3e",
-          "text-anchor":"middle","dominant-baseline":"central","font-size":Math.max(9,width/90)},title));
+        });
+        map.append(shape);
+        mapLabels.push(labels.create(map,shape,item,corners,selected));
       }catch{}
     }
     if(editorMode()!=="manual")mapPoints.forEach((p,i)=>{
@@ -323,17 +332,15 @@
       const shown=drag?.uid===uid?drag.corners:polygon;
       const selected=enabledManual()&&activeUid===uid;
       const edited=Object.hasOwn(manualZones,uid);
-      overlay.append(svg("polygon",{
+      const shape=svg("polygon",{
         points:shown.map(p=>p.join(",")).join(" "),
         fill:selected?"rgba(255,167,58,0.18)":"rgba(57,196,139,0.20)",
         stroke:selected?"#ff9c33":edited?"#ffe089":"#2de6a7",
         "stroke-width":selected?.004:.003,
         "data-zone-uid":uid
-      }));
-      const center=shown.reduce((s,p)=>[s[0]+p[0]/4,s[1]+p[1]/4],[0,0]);
-      overlay.append(svg("text",{x:center[0],y:center[1],fill:"#ffffff",stroke:"#203f35",
-        "stroke-width":.0003,"paint-order":"stroke","text-anchor":"middle",
-        "font-size":.018,"font-weight":"bold","data-zone-uid":uid},uid.replace(/^space_0*/,"")));
+      });
+      overlay.append(shape);
+      photoLabels.push(labels.create(overlay,shape,slots.get(uid)||{uid},shown,selected));
       if(selected)shown.forEach((corner,index)=>{
         overlay.append(svg("circle",{cx:corner[0],cy:corner[1],r:.013,
           fill:"#ffb641",stroke:"#fff","stroke-width":.004,
@@ -367,6 +374,7 @@
     }
     renderPointReview();
     refresh();
+    fitLabels();
   }
   function generateVisibleZones(){
     return core.generateZones(layout(),mapPoints,imagePoints,
@@ -498,7 +506,7 @@
             const normalized=core.normalizeCameraZone(pendingCorners);
             manualZones[activeUid]=normalized;
             pendingCorners=null;syncZones();persistDraft();
-            notify("写真上で"+activeUid+"の四隅を登録しました。必要なら角の丸い点をドラッグして微調整してください。");
+            notify("写真上で"+slotName(activeUid)+"の四隅を登録しました。必要なら角の丸い点をドラッグして微調整してください。");
           }
           draw();
         }catch(error){
@@ -559,7 +567,7 @@
       notify("先に写真と有効な駐車区画を選んでください。");return;
     }
     pendingCorners=[];drag=null;confirmed.checked=false;exported=false;
-    draw();notify("写真上で"+activeUid+"の白線の角を4か所クリックしてください。");
+    draw();notify("写真上で"+slotName(activeUid)+"の白線の角を4か所クリックしてください。");
   });
   clearZoneButton.addEventListener("click",()=>{
     if(!activeUid||!Object.hasOwn(manualZones,activeUid))return;
@@ -608,7 +616,7 @@
       try{
         manualZones[pending.uid]=core.normalizeCameraZone(pending.corners);
         syncZones();persistDraft();
-        notify(pending.uid+"の角を修正しました。動画の白線と一致するか確認してください。");
+        notify(slotName(pending.uid)+"の角を修正しました。動画の白線と一致するか確認してください。");
       }catch(error){notify("角の移動を取り消しました: "+error.message);}
     }
     draw();

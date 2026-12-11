@@ -72,3 +72,15 @@ html body .map-canvas:not(.has-photo) .map-object[data-object-type="pavementMark
 .map-canvas[data-edit-mode="move"] .map-object[data-small-editing="true"] > .resize-handle {display:none;}
 
 #add-parking-space-button, #add-pavement-button {grid-column:1 / -1;width:100%;}
+
+.editor-toolbar .snap-toggle {display:inline-flex;gap:5px;align-items:center;white-space:nowrap;font-size:12px;cursor:pointer;padding-right:10px;border-right:1px solid var(--border);}
+.snap-toggle input {accent-color:var(--accent);width:16px;height:16px;}
+.adjacent-generator {border:1px solid var(--border);border-radius:9px;padding:10px;margin:0 0 12px;}
+.adjacent-generator > label {display:grid;font-weight:600;}
+.adjacent-generator .muted {font-size:12px;margin:6px 0;}
+#placement-message:empty {display:none;}
+#placement-message {margin:4px 10px;font-size:13px;color:var(--danger);}
+#size-readout {position:fixed;z-index:1000;pointer-events:none;padding:5px 9px;border-radius:5px;background:#162d43;color:white;font:600 13px/1.5 system-ui;font-variant-numeric:tabular-nums;}
+.snap-guide.object-guides {inset:0;overflow:hidden;z-index:80;background:none;}
+.object-guides div {position:absolute;width:0;height:0;}
+.object-guides i {position:absolute;top:0;left:0;transform:translate(-50%,-50%);background:#e11d48;}

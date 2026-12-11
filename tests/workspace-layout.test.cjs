@@ -45,6 +45,7 @@ test("マップ上の追加・編集モード・ズーム・詳細設定の既�
  assert.match(script,/originalAdd\.click\(\)/);
  assert.match(script,/advanced\.append\(existingAdvanced\)/);
  assert.match(script,/collapseSection\("\.parking-marking-settings"/);
- assert.match(script,/collapseSection\("\.adjacent-generator"/);
+ assert.ok(html.indexOf('class="adjacent-generator"') < html.indexOf('id="dimension-controls"'));
+ assert.doesNotMatch(script,/collapseSection\("\.adjacent-generator"/);
  assert.match(script,/attributeFilter:\["lang"\]/);
 });

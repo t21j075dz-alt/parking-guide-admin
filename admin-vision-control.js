@@ -34,9 +34,8 @@
       && o.cameraCoverage !== "outside" && (!register || (o.status!=="unavailable" && (!range||range.spaces.includes(o.uid)))));
     const ids = spaces.map(o => o.uid);
     const labels = Object.fromEntries(spaces.map(o => {
-      const group = String(o.spaceGroup || "").normalize("NFKC").trim().replace(/(?:区画|列)$/u, "");
-      const number = String(o.spaceNumber ?? "").normalize("NFKC").trim().replace(/^0+(?=\d)/, "");
-      return [o.uid, /^\d{1,8}$/.test(number) && /^[A-Za-z0-9_-]{0,8}$/.test(group) ? (group ? group + "-" : "") + number : o.uid];
+      const label = window.ParkingCameraLabels.name(o);
+      return [o.uid, /^[A-Za-z0-9_-]{1,48}$/.test(label) ? label : o.uid];
     }));
     if (!ids.length) throw new Error("管理マップに駐車区画を登録してください");
     return {profile, facility:layout.facilityId, ids, labels};

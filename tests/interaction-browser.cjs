@@ -6,8 +6,18 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin=`http://127.0.0.1:${server.address().port}`;
  const b=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--disable-dev-shm-usage','--disable-gpu']});
  try{
- const page=await b.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.route('https://**/*',r=>r.abort());await page.goto(origin+'/parking-guide-admin/');
- for(const id of ['snap-enabled','parking-snap-strong','site-snap-strong','orthogonal-snap'])assert.equal(await page.locator('#'+id).isChecked(),false);
+ const page=await b.newPage({viewport:{width:1440,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(()=>sessionStorage.setItem("parkingAdminRemoteToken","local-ui-test"));
+ await page.route('https://**/*',r=>{
+  const url=r.request().url();
+  if(url.includes("/rpc/parking_admin_authorized"))return r.fulfill({json:true});
+  if(url.includes("/rest/v1/parking_layouts?select="))return r.fulfill({json:[]});
+  return r.abort();
+ });
+ await page.goto(origin+'/parking-guide-admin/');
+ await page.locator("#admin-login-screen").waitFor({state:"hidden"});
+ for(const id of ['grid-visible','snap-enabled','parking-snap-strong','site-snap-strong'])assert.equal(await page.locator('#'+id).isChecked(),true);
+ assert.equal(await page.locator('#orthogonal-snap').isChecked(),false);
+ await page.locator('#snap-enabled').uncheck();
  // At each scale, sample every pointer step beside another space. No jumps toward it.
  for(const scale of [.5,1,4,16]){
   await page.evaluate(scale=>{getCurrentLayout().objects=[];addObject('parkingSpace');Object.assign(getSelectedObject(),{x:120,y:100,width:25,height:50});addObject('parkingSpace');Object.assign(getSelectedObject(),{x:145,y:100,width:25,height:50});state.selectedUid=getCurrentLayout().objects[0].uid;render();applyViewScale(scale);ParkingEditor.focusSelected();},scale);
@@ -28,6 +38,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   await page.mouse.up();
  }
  // English UI and persisted user-authored translations, without touching coordinates.
+ if(!await page.locator('#object-name').isVisible())await page.click('#admin-settings-toggle');
  await page.fill('#object-name','店舗');await page.locator('#object-name').blur();await page.fill('#object-name-en','Research Store');await page.locator('#object-name-en').blur();
  await page.evaluate(()=>{addObject('parkingSpace',{spaceType:'bus'});Object.assign(getSelectedObject(),{spaceGroup:'A',spaceNumber:'12',x:260,y:180});addObject('parkingEntrance');Object.assign(getSelectedObject(),{accessType:'exit',x:300,y:230});addObject('pavementMarking',{pavementKind:'slow'});Object.assign(getSelectedObject(),{x:280,y:250});saveLocal();render();ParkingEditor.fitObjects();});
  const original=await page.evaluate(()=>JSON.stringify(getCurrentLayout()));await page.locator('.admin-header-more > summary').click();await page.click('#language-button');assert.equal(await page.locator('html').getAttribute('lang'),'en');assert.equal(await page.locator('#add-parking-space-button').textContent(),'Add parking space');

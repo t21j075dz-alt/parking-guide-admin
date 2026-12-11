@@ -51,7 +51,7 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
    const layout=getCurrentLayout();layout.objects=[{uid:'a',objectType:'parkingSpace',x:100,y:100,width:25,height:50,rotation:90}];
    elements.snapEnabled.checked=true;elements.parkingSnapStrong.checked=true;state.viewScale=1;
    const item={uid:'b',objectType:'parkingSpace',width:20,height:40,rotation:90};
-   const snapped=snapParkingSpacePosition(item,108,128);
+   const snapped=snapObjectPosition(item,108,128);
    elements.snapEnabled.checked=false;const free=snapObjectPosition(item,110.2,119.3);
    return {snapped,free};
   });

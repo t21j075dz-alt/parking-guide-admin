@@ -171,13 +171,16 @@ EV充電器|EV charger
 ドラッグで移動。白いハンドルでサイズ変更。|Drag to move. Use white handles to resize.
 位置合わせ・方眼・一括変更|Alignment, grid and bulk resize
 方眼を表示|Show grid
-方眼にそろえる|Align to grid
+自動でそろえる|Snap
+接する敷地も一緒に伸縮|Resize connected sites together
+ほかの駐車枠か図面の端に当たるため、配置を止めました。別の方向か枠を選んでください。|Reached another space or the edge of the map. Choose a different direction or space.
+枠の向きを基準に並べます。Ctrl+D で隣に1枠複製。|Directions follow the space. Ctrl+D adds a copy next to it.
 近くの枠にそろえる|Align to nearby spaces
 近くの辺にそろえる|Align to nearby edges
 背景図形をロック|Lock background shapes
 点を水平・垂直にそろえる|Align vertices horizontally / vertically
 方眼の間隔|Grid spacing
-通常は自由に動かせます。位置をそろえたいときだけチェックを入れてください。|Movement is free by default. Enable alignment only when needed.
+方眼にそろえます。近くに枠や辺があるときは、そちらを優先します。|Nearby edges and spaces take priority over the grid.
 Alt：位置合わせを一時OFF · 矢印：1cm · Shift：10cm · 中ボタン：画面移動|Alt: bypass alignment · Arrows: 1 cm · Shift: 10 cm · Middle mouse: pan
 配置全体|All objects
 一括サイズ変更|Resize all objects
@@ -226,7 +229,7 @@ T字・端部印|T-shaped end marks
 線色|Line color
 太さ|Line thickness
 上辺は回転前の上側です。線も枠と一緒に回転します。|Top means the top edge before rotation. Lines rotate with the space.
-連続数|Number to add
+隣に追加する数|Number to add
 選択中の枠と同じ大きさ・向きで、隙間なく追加します。|Add adjoining spaces with the same size and rotation.
 ↑ 上|↑ Above
 ← 左|← Left

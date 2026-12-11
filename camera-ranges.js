@@ -17,11 +17,14 @@
   };
   let layout, slots, cameras, index, drag;
   const current = () => cameras[index];
-  const label = (s) => mapDisplay.spaceName(s) || s.name || s.uid;
+  const labels = window.ParkingCameraLabels;
+  const label = labels.name;
   const eligible = (s) =>
     s.cameraCoverage !== "outside" && s.status !== "unavailable";
   const center = (s) => ({ x: s.x + s.width / 2, y: s.y + s.height / 2 });
   const boxes = new Map();
+  const fit = () => labels.fit(map, boxes.values());
+  new ResizeObserver(fit).observe(map);
   function svg(tag, attrs) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
     Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
@@ -52,26 +55,14 @@
         transform: `rotate(${s.rotation || 0} ${p.x} ${p.y})`,
         "data-uid": s.uid,
       });
-      const title = document.createElementNS(map.namespaceURI, "title");
-      rect.append(title);
-      const value =
-        [s.spaceGroup, s.spaceNumber].filter(Boolean).join("-") || label(s);
-      const text = svg("text", {
-        x: p.x,
-        y: p.y,
-        "font-size": Math.min(
-          s.height * 0.4,
-          (s.width * 1.35) / (value.length + 1),
-        ),
-      });
-      text.textContent = value;
+      const entry = labels.create(map, rect, s, window.ParkingCameraMapAlignment.parkingCorners(s));
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label(s);
       button.disabled = !eligible(s);
       button.onclick = () => toggle(s);
       $("list").append(button);
-      boxes.set(s, { rect, title, button, text });
+      boxes.set(s, { rect, button, ...entry });
     }
   }
   function toggle(s) {
@@ -180,6 +171,7 @@
     if (cameras.length) choose(0);
     else add();
     dialog.showModal();
+    fit();
     dialog.querySelector(".range-body").scrollTop = 0;
   }
   document

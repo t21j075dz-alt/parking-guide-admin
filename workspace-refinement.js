@@ -81,6 +81,12 @@
         "Choose a facility and space type, then press + Add. Select a space to change its number or size.",
       ],
       [
+        "駐車枠を並べる",
+        "枠を選んで「＋ 追加」または Ctrl+D で隣に並べます。区画設定で数と方向も指定できます。移動やサイズ変更では赤い線がそろった位置を示します。Alt を押すと一時的に自由に動かせます。",
+        "Arrange parking spaces",
+        "Select a space and use + Add or Ctrl+D for a neighbor. Choose a count and direction in settings. Red guides mark alignment when moving or resizing. Hold Alt to move freely.",
+      ],
+      [
         "カメラを割り当てる",
         "「監視範囲を設定」でカメラごとに区画を選びます。画像上の位置は「位置合わせ」で調整します。",
         "Assign cameras",

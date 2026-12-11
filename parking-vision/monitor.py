@@ -40,6 +40,7 @@ from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
 from zone_geometry import normalize_corners, audit_zones
+from zone_labels import fitted_label, short_label
 from tracker_selection import select_tracker
 from tracking_display import display_state, TWO_WHEELS
 from pedestrian_flow import gate_settings, CrossingCounter, business_open, save_counts, write_summary, draw_gate
@@ -708,23 +709,18 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         cv2.putText(view, message, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
                     scale, color, thickness, cv2.LINE_AA)
 
+    occupied_labels = []
     dense = len(zones) > 12
     for uid, polygon in zones.items():
         points = [(int(x * width), int(y * height)) for x, y in polygon]
         state, color = labels.get(statuses.get(uid, "unknown"), labels["unknown"])
         for first, second in zip(points, points[1:] + points[:1]):
             cv2.line(view, first, second, color, 2 if dense else 3, cv2.LINE_AA)
-        if dense:
-            # 大量の区画に「space_042: OCCUPIED」と書くと映像を覆う。
-            # 区画内に読める大きさがある場合だけ短い番号を表示。
-            min_x, max_x = min(p[0] for p in points), max(p[0] for p in points)
-            min_y, max_y = min(p[1] for p in points), max(p[1] for p in points)
-            if max_x-min_x >= 26 and max_y-min_y >= 18:
-                label = space_labels.get(uid) or (uid.removeprefix("space_").lstrip("0") or "0")
-                center = ((min_x+max_x)//2-9, (min_y+max_y)//2+5)
-                draw_text(label, center, .38, color, 1)
-        else:
-            draw_text(f"{space_labels.get(uid, uid)}: {state}", points[0], .58, color, 2)
+        number = short_label(uid, space_labels)
+        options = [number] if dense else [f"{number}: {state}", number]
+        label = fitted_label(cv2, points, options, occupied_labels, width, height)
+        if label:
+            draw_text(*label, color, 1)
 
     for detection in vehicle_detections + obstacles:
         # Correct ONLY the drawn tracking box. All state calculations retain

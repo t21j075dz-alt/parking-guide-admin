@@ -14,14 +14,15 @@
 <!-- 自動反映設定 → 施設データ → 管理画面本体の順で読み込む。 -->
 <script defer="" src="./sync-config.js"></script>
 <script defer="" src="./facility-catalog.js?v=20261210-okayama-nikko-1"></script>
-<script defer="" src="./admin-i18n.js?v=20261211-recording-tab-1"></script>
+<script defer="" src="./admin-i18n.js?v=20261211-snap-2"></script>
 <script defer src="./voice-speech-readings.js?v=20261210-okayama-nikko-1"></script>
 <script defer src="./voice-guide-scripts.js?v=20261113-complete-guidance-1"></script>
 <script defer src="./admin-voice.js?v=20261113-reusable-space-1"></script>
-<script defer="" src="./admin.js?v=20261211-coverage-1"></script>
+<script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
-<script defer src="./admin-vision-control.js?v=20261211-space-labels-1"></script>
-<link href="./editor-workbench.css?v=20261014-interaction" rel="stylesheet"/>
+<script defer src="./camera-labels.js?v=20261211-snap-2"></script>
+<script defer src="./admin-vision-control.js?v=20261211-snap-2"></script>
+<link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
 <!-- 広い編集画面と折り畳み操作（既存のレイアウト/保存処理はそのまま） -->
@@ -32,16 +33,16 @@
 <script defer src="./tenant-editor.js?v=20261112-code-cleanup-1"></script>
 <script defer src="./camera-view.js?v=20261112-code-cleanup-1"></script>
 <script defer src="./camera-map-alignment-core.js?v=20261113-direct-fallback-3"></script>
-<script defer src="./camera-map-alignment.js?v=20261113-direct-fallback-3"></script>
-<link href="./camera-map-alignment.css?v=20261113-direct-fallback-3" rel="stylesheet"/>
-<script defer src="./admin-workspace-v2.js?v=20261211-coverage-1"></script>
+<script defer src="./camera-map-alignment.js?v=20261211-snap-2"></script>
+<link href="./camera-map-alignment.css?v=20261211-snap-2" rel="stylesheet"/>
+<script defer src="./admin-workspace-v2.js?v=20261211-snap-2"></script>
 <link href="./admin-camera-shortcuts.css?v=20261211-coverage-1" rel="stylesheet"/>
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
-<script defer src="./workspace-refinement.js?v=20261211-recording-tab-1"></script>
+<script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
 <link rel="stylesheet" href="./admin-modes.css?v=20261211-recording-tab-1">
 <script defer src="./admin-modes.js?v=20261211-recording-tab-1"></script>
-<script defer src="./camera-ranges.js?v=20261211-coverage-1"></script>
+<script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
 <body data-admin-locked="true">
 <!-- 上部操作：テーマ、端末保存、バックアップ入出力をまとめる。 -->
@@ -348,6 +349,7 @@
 </div>
 
 
+<label class="toolbar-check snap-toggle"><input checked="" id="snap-enabled" type="checkbox"/> 自動でそろえる</label>
 <span class="toolbar-spacer"></span>
 
 <div aria-label="編集倍率" class="editor-zoom">
@@ -361,9 +363,9 @@
 <button id="rotate-right-button" type="button">↷ 90°</button><span class="polygon-help" id="edit-mode-help">ドラッグで移動・白いハンドルでサイズ変更</span>
 <details class="editor-advanced"><summary>位置合わせ・方眼・一括変更</summary><div class="grid-toolbar">
 <label class="toolbar-check"><input checked="" id="grid-visible" type="checkbox"/> 方眼を表示</label>
-<label class="toolbar-check"><input id="snap-enabled" type="checkbox"/> 方眼にそろえる</label>
-<label class="toolbar-check"><input id="parking-snap-strong" type="checkbox"/> 近くの枠にそろえる</label>
-<label class="toolbar-check"><input id="site-snap-strong" type="checkbox"/> 近くの辺にそろえる</label>
+<label class="toolbar-check"><input checked="" id="parking-snap-strong" type="checkbox"/> 近くの枠にそろえる</label>
+<label class="toolbar-check"><input checked="" id="site-snap-strong" type="checkbox"/> 近くの辺にそろえる</label>
+<label class="toolbar-check"><input id="resize-linked-sites" type="checkbox"/> 接する敷地も一緒に伸縮</label>
 <label class="toolbar-check"><input id="base-layer-lock" type="checkbox"/> 背景図形をロック</label>
 <label class="toolbar-check"><input id="orthogonal-snap" type="checkbox"/> 点を水平・垂直にそろえる</label>
 <label class="grid-size-label">方眼の間隔
@@ -379,10 +381,12 @@
 <option value="50">5m</option>
 </select>
 </label>
-</div><p class="muted">通常は自由に動かせます。位置をそろえたいときだけチェックを入れてください。</p><span class="muted grid-help">Alt：位置合わせを一時OFF · 矢印：1cm · Shift：10cm · 中ボタン：画面移動</span><div aria-label="配置全体のサイズ変更" class="layout-scale">
+</div><p class="muted">方眼にそろえます。近くに枠や辺があるときは、そちらを優先します。</p><span class="muted grid-help">Alt：位置合わせを一時OFF · 矢印：1cm · Shift：10cm · 中ボタン：画面移動</span><div aria-label="配置全体のサイズ変更" class="layout-scale">
 <label>配置全体 <input id="layout-scale-percent" max="400" min="25" step="5" type="number" value="100"/>%</label>
 <button id="apply-layout-scale-button" type="button">一括サイズ変更</button>
 </div></details></div>
+<output id="size-readout" hidden></output>
+<p id="placement-message" role="status"></p>
 <div class="canvas-scroll" id="canvas-scroll">
 <div class="canvas-stage" id="canvas-stage">
 <div aria-label="駐車場配置編集キャンバス" class="map-canvas" id="map-canvas" tabindex="0"></div>
@@ -392,6 +396,16 @@
 <!-- 右ペイン：選択中オブジェクトの共通属性・種類別属性を編集する。 -->
 <aside aria-label="選択オブジェクト設定" class="right-panel">
 <h2>選択中の設定</h2><p class="muted" id="editor-message" role="status"></p>
+<div class="adjacent-generator" hidden>
+<label>隣に追加する数<input id="adjacent-count" max="50" min="1" type="number" value="1"/></label>
+<p class="muted">枠の向きを基準に並べます。Ctrl+D で隣に1枠複製。</p>
+<div class="adjacent-buttons">
+<button data-adjacent-direction="up" type="button">↑ 上</button>
+<button data-adjacent-direction="left" type="button">← 左</button>
+<button data-adjacent-direction="right" type="button">右 →</button>
+<button data-adjacent-direction="down" type="button">↓ 下</button>
+</div>
+</div>
 <section hidden="" id="dimension-controls"><h3>大きさ（m）</h3><div class="meter-fields"><label>幅<input id="width-meters" min="0.01" step="0.01" type="number"/></label><label>長さ<input id="height-meters" min="0.01" step="0.01" type="number"/></label></div><button id="apply-meters-button" type="button">寸法を適用</button><button id="preset-size-button" type="button">区画種類の初期寸法に戻す</button></section>
 <fieldset hidden="" id="pavement-settings"><legend>路面標示</legend><label>種類<select id="pavement-kind"></select></label><label>色<input id="pavement-color" type="color" value="#ffffff"/></label></fieldset>
 <div class="empty-settings" id="empty-settings">枠や建物をクリックして選択してください。</div>
@@ -449,16 +463,6 @@
 </label>
 </div>
 <p class="muted">上辺は回転前の上側です。線も枠と一緒に回転します。</p>
-</div>
-<div class="adjacent-generator">
-<label>連続数<input id="adjacent-count" max="50" min="1" type="number" value="1"/></label>
-<p class="muted">選択中の枠と同じ大きさ・向きで、隙間なく追加します。</p>
-<div class="adjacent-buttons">
-<button data-adjacent-direction="up" type="button">↑ 上</button>
-<button data-adjacent-direction="left" type="button">← 左</button>
-<button data-adjacent-direction="right" type="button">右 →</button>
-<button data-adjacent-direction="down" type="button">↓ 下</button>
-</div>
 </div>
 </fieldset>
 <fieldset hidden="" id="road-settings">

@@ -20,6 +20,7 @@ from camera_exposure import is_valid_manual_exposure, step_manual_exposure
 from camera_recording import open_camera
 from camera_profiles import capture_preferences
 from zone_geometry import normalize_corners
+from zone_labels import fitted_label, short_label
 
 
 WINDOW = "Parking space setup - LIVE camera / SPACE = freeze"
@@ -74,7 +75,7 @@ def main():
     names = [str(uid) for uid in config.get("space_uids", [])]
     space_labels = config.get("space_labels") or {}
     def display_label(uid):
-        return str(space_labels.get(uid, uid))
+        return short_label(uid, space_labels)
     if not names:
         raise SystemExit("【中止】登録する駐車枠IDがありません")
 
@@ -160,16 +161,19 @@ def main():
 
             h, w = frame.shape[:2]
             view = frame.copy()
+            positions = [(round(p[0] * w), round(p[1] * h)) for p in clicked]
+            occupied = [(x-12, y-34, x+34, y+12) for x, y in positions]
             for uid, polygon in areas.items():
                 if len(polygon) < 3:
                     continue
                 points = [(round(p[0] * w), round(p[1] * h)) for p in polygon]
                 for a, b in zip(points, points[1:] + points[:1]):
                     cv2.line(view, a, b, (0, 160, 255), 3, cv2.LINE_AA)
-                labeled_line(view, display_label(uid), points[0])
+                label = fitted_label(cv2, points, [display_label(uid)], occupied, w, h)
+                if label:
+                    labeled_line(view, *label)
 
             if clicked:
-                positions = [(round(p[0] * w), round(p[1] * h)) for p in clicked]
                 for n, p in enumerate(positions):
                     cv2.circle(view, p, 8, (0, 0, 0), 5)
                     cv2.circle(view, p, 6, (0, 225, 255), -1)

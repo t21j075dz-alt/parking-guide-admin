@@ -185,3 +185,46 @@ test('全46区画プリセットを写真縮尺で作成し、大型バスと貨
 });
 
 test('ログイン後は管理権限を確認しクラウドを自動読込、一般アカウントは拒否',async()=>{const {run,context,nodes}=app();nodes.get('#cloud-email').value='admin@example.test';nodes.get('#cloud-password').value='dummy';run("state.facilityId='a'");let calls=[];context.fetch=async(url)=>{calls.push(url);return {ok:true,json:async()=>url.includes('grant_type=password')?{access_token:'admin-token',refresh_token:'refresh',expires_in:3600}:url.includes('parking_admin_authorized')?true:[{facility_id:'a',layout_data:{facilityId:'a',objects:[]}}]}};await run('remoteLogin()');assert.equal(run('state.remoteAccessToken'),'admin-token');assert.ok(calls.some(url=>url.includes('parking_layouts?select=')));assert.equal(nodes.get('#cloud-password').value,'');run('remoteLogout()');nodes.get('#cloud-password').value='dummy';context.fetch=async(url)=>({ok:true,json:async()=>url.includes('grant_type=password')?{access_token:'ordinary'}:false});await run('remoteLogin()');assert.equal(run('state.remoteAccessToken'),null);});
+
+test('小数寸法・回転・反対向きでも接合線を優先し、複製は空いている側に追加する',()=>{
+  for(const rotation of [0,35,90,180,270]){
+    const inst=app(),{run}=inst;
+    const a={uid:'a',objectType:'parkingSpace',spaceType:'standard',x:302.4,y:215.27,width:23.75,height:43.19,rotation};
+    setLayout(inst,[a]);
+    run('elements.snapEnabled.checked=elements.parkingSnapStrong.checked=true;state.viewScale=2;duplicateSelected()');
+    const b=run('getSelectedObject()'),angle=rotation*Math.PI/180;
+    assert.ok(Math.abs(b.x-a.x-a.width*Math.cos(angle))<1e-8);
+    assert.ok(Math.abs(b.y-a.y-a.width*Math.sin(angle))<1e-8);
+    const moved=run('snapObjectPosition({...getSelectedObject(),rotation:getSelectedObject().rotation+180}, getSelectedObject().x+1,getSelectedObject().y-1)');
+    assert.ok(Math.hypot(moved.x-b.x,moved.y-b.y)<1e-8);
+    run("state.selectedUid='a';duplicateSelected()");
+    const c=run('getSelectedObject()');
+    assert.ok(Math.abs(c.x-a.x+a.width*Math.cos(angle))<1e-8);
+    assert.ok(Math.abs(c.y-a.y+a.width*Math.sin(angle))<1e-8);
+    run("state.selectedUid='a';createAdjacentSpaces('right',3)");
+    assert.equal(run('getCurrentLayout().objects.length'),3);
+  }
+});
+
+test('長さの異なる90度の駐車枠と、1軸だけ合う枠の吸着と解除',()=>{
+  const inst=app(),{run}=inst;
+  setLayout(inst,[{uid:'a',objectType:'parkingSpace',x:100,y:100,width:25,height:50,rotation:90}]);
+  run('elements.snapEnabled.checked=elements.parkingSnapStrong.checked=true;state.viewScale=1');
+  const b=run("snapObjectPosition({uid:'b',objectType:'parkingSpace',width:20,height:40,rotation:90},108,128)");
+  assert.equal(b.x,107.5);assert.equal(b.y,127.5);
+  run("const c={uid:'c',objectType:'parkingSpace',width:25,height:50,rotation:0}");
+  assert.equal(run('snapObjectPosition(c,139,143).x'),137.5);
+  assert.equal(run('elements.snapEnabled.checked=false;snapObjectPosition(c,139.3,143).x'),139.3);
+});
+
+
+test('斜めの駐車枠は番号を変えても座標の精度を保つ',()=>{
+  const inst=app(),{run}=inst;
+  const a={uid:'p',objectType:'parkingSpace',spaceType:'standard',spaceNumber:'001',
+    name:'普通車 1',x:100.123456,y:209.876543,width:25,height:50,rotation:35};
+  const {x,y}=a;
+  setLayout(inst,[a]);
+  run("updateBuildingIdOptions=()=>{};updateSettings();elements.spaceNumber.value='007';updateSelectedFromForm()");
+  assert.equal(a.spaceNumber,'7');
+  assert.ok(Math.hypot(a.x-x,a.y-y)<1e-10);
+});

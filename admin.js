@@ -392,6 +392,12 @@ function clampObjectPosition(item, x, y, layout) {
   const canvasWidth = Math.max(1, Number(layout?.canvas?.width) || DEFAULT_CANVAS_WIDTH);
   const canvasHeight = Math.max(1, Number(layout?.canvas?.height) || DEFAULT_CANVAS_HEIGHT);
 
+  if (item.objectType === "parkingSpace" && item.rotation) {
+    const {rx, ry} = parkingExtents(item, item.rotation);
+    const cx = Math.max(rx, Math.min(canvasWidth-rx, x+width/2));
+    const cy = Math.max(ry, Math.min(canvasHeight-ry, y+height/2));
+    return {x:cx-width/2, y:cy-height/2};
+  }
   if (EDGE_OVERFLOW_OBJECT_TYPES.has(item.objectType)) {
     const visibleX = Math.min(EDGE_OVERFLOW_VISIBLE_MARGIN, width);
     const visibleY = Math.min(EDGE_OVERFLOW_VISIBLE_MARGIN, height);
@@ -828,6 +834,9 @@ function addObject(type, options = {}) {
     return;
   }
   const selectedSpaceType = options.spaceType ?? "standard";
+  const anchor = getSelectedObject();
+  const adjacent = type === "parkingSpace" && anchor?.objectType === "parkingSpace"
+    && elements.snapEnabled.checked && elements.parkingSnapStrong.checked;
   const parkingPreset = type === "parkingSpace"
     ? (PARKING_SPACE_PRESETS[selectedSpaceType] ?? PARKING_SPACE_PRESETS.standard)
     : null;
@@ -866,6 +875,17 @@ function addObject(type, options = {}) {
     item.markingColor = parkingPreset.markingColor || "#ffffff";
     item.markingWidth = 0.15 / scale;
 
+    if (adjacent) {
+      item.spaceGroup = anchor.spaceGroup;
+      item.spaceGroupKind = anchor.spaceGroupKind;
+      if (selectedSpaceType === anchor.spaceType) {
+        item.width = anchor.width;
+        item.height = anchor.height;
+        item.markingWidth = anchor.markingWidth ?? item.markingWidth;
+        item.markingColor = anchor.markingColor ?? item.markingColor;
+        item.markingStyle = anchor.markingStyle ?? item.markingStyle;
+      }
+    }
     assignParkingSpaceNumber(item, layout);
   }
   if (type === "road") {
@@ -921,14 +941,25 @@ function addObject(type, options = {}) {
     item.width=1.2/scale;item.height=3/scale;item.markingColor="#ffffff";
   }
   const viewport=elements.canvasScroll;
-  if(viewport?.clientWidth>0) {
+  const firstSpace = type === "parkingSpace" && !layout.objects.length && !layout.background;
+  if(viewport?.clientWidth>0 && !firstSpace) {
     item.x=Math.max(0,Math.min(layout.canvas.width-item.width,(viewport.scrollLeft+viewport.clientWidth/2-24)/state.viewScale-item.width/2));
     item.y=Math.max(0,Math.min(layout.canvas.height-item.height,(viewport.scrollTop+viewport.clientHeight/2-24)/state.viewScale-item.height/2));
+  }
+  if (adjacent) {
+    if (!placeBeside(anchor, item, layout, ["right","left","down","up"])) return reportPlacement(true);
+  } else if (elements.snapEnabled.checked) {
+    Object.assign(item, clampObjectPosition(item, snapToGrid(item.x), snapToGrid(item.y), layout));
   }
   layout.objects.push(item);
   state.selectedUid = uid;
   saveLocal();
   render();
+  if (firstSpace && item.width * state.viewScale < 48) {
+    applyViewScale(60/item.width);
+    window.ParkingEditor?.focusSelected();
+  }
+  if (adjacent) elements.canvas.querySelector(".map-object.selected")?.scrollIntoView({block:"nearest",inline:"nearest"});
 }
 
 
@@ -1498,243 +1529,112 @@ function snapToGrid(value) {
   return Math.round(value / grid) * grid;
 }
 
-/**
- * 駐車枠専用の強吸着。
- * 近い駐車枠と同じ向きの場合、行・列・隙間なしの隣接位置へ優先して揃える。
- */
-function snapParkingSpacePosition(item, x, y) {
-  const layout = getCurrentLayout();
-  if (!layout || item.objectType !== "parkingSpace" || elements.parkingSnapStrong?.checked === false) {
-    return null;
+/** 選択中の図形を基準に、平行な辺を持つ図形の中心と寸法を求める。 */
+function nearbyShapes(item, box) {
+  const parking = item.objectType === "parkingSpace";
+  if (parking ? !elements.parkingSnapStrong.checked
+      : !elements.siteSnapStrong.checked || !STRUCTURE_SNAP_OBJECT_TYPES.has(item.objectType)) return [];
+  const rotation = Number(item.rotation) || 0;
+  const angle = rotation * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const result = [];
+  for (const other of getCurrentLayout()?.objects ?? []) {
+    if (other.uid === item.uid || !(parking ? other.objectType === "parkingSpace"
+        : STRUCTURE_SNAP_OBJECT_TYPES.has(other.objectType))) continue;
+    const turns = ((Number(other.rotation) || 0) - rotation) / 90;
+    if (Math.abs(turns - Math.round(turns)) > 1e-6) continue;
+    const swap = Math.round(turns) % 2 !== 0;
+    const width = swap ? other.height : other.width;
+    const height = swap ? other.width : other.height;
+    const dx = other.x + other.width/2 - (box.x + box.width/2);
+    const dy = other.y + other.height/2 - (box.y + box.height/2);
+    const x = cos*dx + sin*dy, y = cos*dy - sin*dx;
+    const gap = Math.hypot(Math.max(0, Math.abs(x)-(width+box.width)/2),
+                          Math.max(0, Math.abs(y)-(height+box.height)/2));
+    if (gap * state.viewScale <= 160) result.push({x, y, width, height, gap});
   }
+  return result;
+}
 
-  /*
-   * 普通車・軽・車椅子用など大きさが異なる枠でも整列できるよう、
-   * 同じ回転角の駐車枠をローカル座標の「横方向(u)」「奥行方向(v)」で比較する。
-   *
-   * 横並びでは優先順位を
-   *   1. 奥側（上辺）を一致
-   *   2. 手前側（下辺）を一致
-   *   3. 中心を一致
-   * とし、軽枠と普通車枠を混ぜても奥側の白線が一直線になりやすくする。
-   */
-  const threshold = 8 / Math.max(0.25, state.viewScale);
-  const itemRotation = ((Number(item.rotation) || 0) % 360 + 360) % 360;
-  const iw = Number(item.width) || 25;
-  const ih = Number(item.height) || 50;
+// 遠くから見た小さな区画でも、1枠分飛び越えて吸着しないようにする。
+function snapDistance(size) {
+  return Math.min(8 / state.viewScale, size * .32);
+}
+
+function alignMoveAxis(size, axis, dimension, neighbors) {
   let best = null;
-
-  function consider(candidate, priority) {
-    const angle = itemRotation * Math.PI / 180;
-    const dx = iw/2 - (Math.cos(angle)*iw/2 - Math.sin(angle)*ih/2);
-    const dy = ih/2 - (Math.sin(angle)*iw/2 + Math.cos(angle)*ih/2);
-    const other = candidate.anchor;
-    if (other) {
-      const odx=other.width/2-(Math.cos(angle)*other.width/2-Math.sin(angle)*other.height/2);
-      const ody=other.height/2-(Math.sin(angle)*other.width/2+Math.cos(angle)*other.height/2);
-      candidate={...candidate,x:candidate.x+odx-dx,y:candidate.y+ody-dy};
-    }
-    const distance = Math.hypot(candidate.x - x, candidate.y - y);
-    if (distance > threshold) return;
-
-    /*
-     * 数px程度の差なら優先度を距離より重視する。
-     * 奥側揃えを最優先にすることで、軽枠が普通車枠の中央へ
-     * 半端に寄るのを防ぐ。
-     */
-    const score = distance + priority * 2.5;
-    if (!best || score < best.score) {
-      best = { ...candidate, distance, score };
+  for (const other of neighbors) {
+    for (const side of [-1, 1, 0]) {
+      const target = other[axis] + side * other[dimension]/2;
+      for (const edge of side ? [-side, side] : [0]) {
+        const delta = target - edge * size/2;
+        if (Math.abs(delta) > snapDistance(size)) continue;
+        const priority = !side ? 2 : side === edge ? 1 : 0;
+        const score = Math.abs(delta)*state.viewScale + priority*.7 + other.gap*state.viewScale*.02;
+        if (!best || score < best.score) best = {delta, offset:edge*size/2, score};
+      }
     }
   }
-
-  layout.objects.forEach((other) => {
-    if (other.uid === item.uid || other.objectType !== "parkingSpace") return;
-
-    const otherRotation = ((Number(other.rotation) || 0) % 360 + 360) % 360;
-    const rotationDelta = Math.min(
-      Math.abs(itemRotation - otherRotation),
-      360 - Math.abs(itemRotation - otherRotation),
-    );
-    if (rotationDelta > 1) return;
-
-    const angle = otherRotation * Math.PI / 180;
-    const ux = Math.cos(angle);
-    const uy = Math.sin(angle);
-    const vx = -Math.sin(angle);
-    const vy = Math.cos(angle);
-    const ow = Number(other.width) || 25;
-    const oh = Number(other.height) || 50;
-
-    /*
-     * 横並び候補。
-     * alignV=0 が奥側揃え、oh-ih が手前側揃え、
-     * (oh-ih)/2 が中心揃え。
-     */
-    const sideAlignments = [
-      { offset: 0, priority: 0 },
-      { offset: oh - ih, priority: 1 },
-      { offset: (oh - ih) / 2, priority: 2 },
-    ];
-
-    sideAlignments.forEach(({ offset, priority }) => {
-      // 右隣
-      consider({
-        x: other.x + ow * ux + offset * vx,
-        y: other.y + ow * uy + offset * vy,
-        anchor: other,
-        guideX: other.x,
-        guideY: other.y,
-        alignment: priority === 0 ? "head" : priority === 1 ? "front" : "center",
-      }, priority);
-
-      // 左隣
-      consider({
-        x: other.x - iw * ux + offset * vx,
-        y: other.y - iw * uy + offset * vy,
-        anchor: other,
-        guideX: other.x,
-        guideY: other.y,
-        alignment: priority === 0 ? "head" : priority === 1 ? "front" : "center",
-      }, priority);
-    });
-
-    /*
-     * 前後に並べる場合は、左端・右端・中心の3種類で揃える。
-     * 異なる幅の枠でも列を崩さず配置できる。
-     */
-    const depthAlignments = [
-      { offset: 0, priority: 0 },
-      { offset: ow - iw, priority: 1 },
-      { offset: (ow - iw) / 2, priority: 2 },
-    ];
-
-    depthAlignments.forEach(({ offset, priority }) => {
-      // 手前側
-      consider({
-        x: other.x + offset * ux + oh * vx,
-        y: other.y + offset * uy + oh * vy,
-        anchor: other,
-        guideX: other.x,
-        guideY: other.y,
-        alignment: priority === 0 ? "left" : priority === 1 ? "right" : "center",
-      }, priority + 1);
-
-      // 奥側
-      consider({
-        x: other.x + offset * ux - ih * vx,
-        y: other.y + offset * uy - ih * vy,
-        anchor: other,
-        guideX: other.x,
-        guideY: other.y,
-        alignment: priority === 0 ? "left" : priority === 1 ? "right" : "center",
-      }, priority + 1);
-    });
-
-    // 完全重ね合わせ位置は低優先度。複製後の位置合わせ用。
-    consider({
-      x: other.x,
-      y: other.y,
-      anchor: other,
-        guideX: other.x,
-      guideY: other.y,
-      alignment: "same-origin",
-    }, 5);
-  });
-
   return best;
 }
 
-/**
- * 建物・歩道・車道・駐車場敷地・外周道路などの面オブジェクト同士を強く吸着させる。
- * 左右・上下の辺をぴったり接続する位置と、同じ辺・中心を揃える位置を候補にする。
- */
-function snapSitePosition(item, x, y) {
-  const layout = getCurrentLayout();
-  if (!layout
-      || !STRUCTURE_SNAP_OBJECT_TYPES.has(item.objectType)
-      || elements.siteSnapStrong?.checked === false) {
-    return null;
-  }
-
-  const threshold = 8 / Math.max(0.25, state.viewScale);
-  const width = Number(item.width) || 100;
-  const height = Number(item.height) || 100;
-  let bestX = null;
-  let bestY = null;
-
-  function considerX(value, guide, priority = 0) {
-    const distance = Math.abs(value - x);
-    if (distance > threshold) return;
-    const score = distance + priority * 1.5;
-    if (!bestX || score < bestX.score) {
-      bestX = { value, guide, distance, score };
-    }
-  }
-
-  function considerY(value, guide, priority = 0) {
-    const distance = Math.abs(value - y);
-    if (distance > threshold) return;
-    const score = distance + priority * 1.5;
-    if (!bestY || score < bestY.score) {
-      bestY = { value, guide, distance, score };
-    }
-  }
-
-  (layout.objects ?? []).forEach((other) => {
-    if (other.uid === item.uid || !STRUCTURE_SNAP_OBJECT_TYPES.has(other.objectType)) return;
-
-    const ow = Number(other.width) || 100;
-    const oh = Number(other.height) || 100;
-
-    /*
-     * priority 0 = 辺同士を接続
-     * priority 1 = 同じ外周辺を揃える
-     * priority 2 = 中心を揃える
-     */
-    considerX(other.x + ow, other.x + ow, 0);          // 相手の右辺へ自分の左辺
-    considerX(other.x - width, other.x, 0);            // 相手の左辺へ自分の右辺
-    considerX(other.x, other.x, 1);                    // 左辺同士
-    considerX(other.x + ow - width, other.x + ow, 1); // 右辺同士
-    considerX(other.x + ow / 2 - width / 2, other.x + ow / 2, 2);
-
-    considerY(other.y + oh, other.y + oh, 0);           // 相手の下辺へ自分の上辺
-    considerY(other.y - height, other.y, 0);            // 相手の上辺へ自分の下辺
-    considerY(other.y, other.y, 1);                     // 上辺同士
-    considerY(other.y + oh - height, other.y + oh, 1); // 下辺同士
-    considerY(other.y + oh / 2 - height / 2, other.y + oh / 2, 2);
-  });
-
-  if (!bestX && !bestY) return null;
-
-  return {
-    x: bestX?.value ?? snapToGrid(x),
-    y: bestY?.value ?? snapToGrid(y),
-    guideX: bestX?.guide ?? null,
-    guideY: bestY?.guide ?? null,
-  };
+function snapObjectPosition(item, x, y) {
+  if (!elements.snapEnabled.checked) return {x, y};
+  const width = item.width ?? 34, height = item.height ?? 34;
+  const neighbors = nearbyShapes(item, {x, y, width, height});
+  const u = alignMoveAxis(width, "x", "width", neighbors);
+  const v = alignMoveAxis(height, "y", "height", neighbors);
+  if (!u && !v) return {x:snapToGrid(x), y:snapToGrid(y)};
+  const angle = (Number(item.rotation) || 0) * Math.PI / 180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  // 方眼の補正を枠の向きに分解し、共有辺と直交する方向だけに適用する。
+  const gx = snapToGrid(x)-x, gy = snapToGrid(y)-y;
+  const du = u?.delta ?? (gx*cos + gy*sin);
+  const dv = v?.delta ?? (gy*cos - gx*sin);
+  return {x:x + du*cos - dv*sin, y:y + du*sin + dv*cos, u, v};
 }
 
-/** 移動中の枠を近くの枠の端・中心へ吸着させる。 */
-function snapObjectPosition(item, x, y) {
-
-  if (!elements.snapEnabled?.checked) return {x,y,guideX:null,guideY:null};
-  const parkingSnap = snapParkingSpacePosition(item, x, y);
-  if (parkingSnap) {
-    return {
-      x: parkingSnap.x,
-      y: parkingSnap.y,
-      guideX: parkingSnap.guideX,
-      guideY: parkingSnap.guideY,
-    };
+/** 反対側の辺を固定したまま、隣の辺または同じ寸法に合わせる。 */
+function alignResizeAxis(requested, original, sign, axis, dimension, neighbors, minSize) {
+  if (!sign) return {size:original};
+  let best = null;
+  for (const other of neighbors) {
+    const fixed = -sign*original/2;
+    for (const side of [-1, 1, 0]) {
+      const size = side ? sign*(other[axis]+side*other[dimension]/2-fixed) : other[dimension];
+      const distance = Math.abs(size-requested);
+      if (size < minSize || distance > snapDistance(size)) continue;
+      const score = distance*state.viewScale + other.gap*state.viewScale*.02 + (side ? 0 : .5);
+      if (!best || score < best.score) best = {size, score, offset:sign*size/2, equal:!side};
+    }
   }
+  return best ?? {size:Math.max(minSize, snapToGrid(requested))};
+}
 
-  const siteSnap = snapSitePosition(item, x, y);
-  if (siteSnap) {
-    return siteSnap;
+/** 赤い線は実際の接合辺を通す。寸法がそろったときは向かい合う2辺を示す。 */
+function showObjectGuides(item, u, v) {
+  const canvas = elements.canvas;
+  canvas.querySelectorAll(".snap-guide").forEach(node => node.remove());
+  if (u?.offset == null && v?.offset == null) return;
+  const layer = document.createElement("div");
+  layer.className = "snap-guide object-guides";
+  const origin = document.createElement("div");
+  origin.style.left = (item.x + item.width/2) + "px";
+  origin.style.top = (item.y + item.height/2) + "px";
+  origin.style.transform = "rotate(" + (item.rotation || 0) + "deg)";
+  layer.append(origin);
+  for (const [match, vertical] of [[u,true],[v,false]]) {
+    if (match?.offset == null) continue;
+    for (const offset of match.equal ? [match.offset, -match.offset] : [match.offset]) {
+      const line = document.createElement("i");
+      const length = (vertical ? item.height : item.width) + 160/state.viewScale;
+      line.style.width = (vertical ? 1.5/state.viewScale : length) + "px";
+      line.style.height = (vertical ? length : 1.5/state.viewScale) + "px";
+      line.style[vertical ? "left" : "top"] = offset + "px";
+      origin.append(line);
+    }
   }
-
-  return {x: snapToGrid(x), y: snapToGrid(y), guideX: null, guideY: null};
+  canvas.append(layer);
 }
 
 /**
@@ -2230,7 +2130,7 @@ function moveVertexDrag(event) {
 
   let reshapeGuideX = null;
   let reshapeGuideY = null;
-  if (elements.siteSnapStrong?.checked && !event.altKey) {
+  if (elements.snapEnabled.checked && elements.siteSnapStrong?.checked && !event.altKey) {
     const reshapeSnap = snapReshapeVertex(item, index, x, y);
     if (reshapeSnap) {
       x = reshapeSnap.x;
@@ -2371,8 +2271,9 @@ function startResize(event) {
   }
   state.selectedUid = item.uid;
 
+  if (isObjectLocked(item)) return;
   const connectedSites =
-    SITE_OBJECT_TYPES.has(item.objectType) && elements.siteSnapStrong?.checked !== false
+    SITE_OBJECT_TYPES.has(item.objectType) && document.querySelector("#resize-linked-sites").checked && !event.altKey
       ? getConnectedSiteGroup(item)
       : [];
 
@@ -2423,8 +2324,13 @@ function moveResize(event) {
   const minSize = getMinimumObjectSize(item);
   const requestedWidth = sx === 0 ? state.resize.width : state.resize.width + sx * localDx;
   const requestedHeight = sy === 0 ? state.resize.height : state.resize.height + sy * localDy;
-  const newWidth = sx===0 ? state.resize.width : Math.max(minSize, event.altKey ? requestedWidth : snapToGrid(requestedWidth));
-  const newHeight = sy===0 ? state.resize.height : Math.max(minSize, event.altKey ? requestedHeight : snapToGrid(requestedHeight));
+  const align = elements.snapEnabled.checked && !event.altKey;
+  const neighbors = align ? nearbyShapes(item, state.resize) : [];
+  const u = align ? alignResizeAxis(requestedWidth, state.resize.width, sx, "x", "width", neighbors, minSize)
+                  : {size:Math.max(minSize, requestedWidth)};
+  const v = align ? alignResizeAxis(requestedHeight, state.resize.height, sy, "y", "height", neighbors, minSize)
+                  : {size:Math.max(minSize, requestedHeight)};
+  const newWidth = u.size, newHeight = v.size;
 
   if (resizeConnectedSiteGroup(item, layout, newWidth, newHeight)) {
     return;
@@ -2447,9 +2353,18 @@ function moveResize(event) {
       y: Math.max(0, Math.min(newHeight, point.y * scaleY)),
     }));
   }
-  item.x = Math.max(0, Math.min(layout.canvas.width - newWidth, oldCenterX + globalShiftX - newWidth / 2));
-  item.y = Math.max(0, Math.min(layout.canvas.height - newHeight, oldCenterY + globalShiftY - newHeight / 2));
+  Object.assign(item, clampObjectPosition(item,
+    oldCenterX + globalShiftX - newWidth / 2, oldCenterY + globalShiftY - newHeight / 2, layout));
 
+  showObjectGuides(item, u, v);
+  const meters = getLayoutScale(layout);
+  document.querySelector("#width-meters").value = (newWidth*meters).toFixed(2);
+  document.querySelector("#height-meters").value = (newHeight*meters).toFixed(2);
+  const readout = document.querySelector("#size-readout");
+  readout.hidden = false;
+  readout.textContent = (newWidth*meters).toFixed(2) + " × " + (newHeight*meters).toFixed(2) + " m";
+  readout.style.left = Math.max(4, Math.min(event.clientX + 16, window.innerWidth - readout.offsetWidth - 8)) + "px";
+  readout.style.top = Math.max(4, event.clientY - 44) + "px";
   const node = elements.canvas.querySelector(`[data-uid="${CSS.escape(item.uid)}"]`);
   if (node) {
     node.style.left = `${item.x}px`;
@@ -2477,50 +2392,76 @@ function endResize(event) {
   return true;
 }
 
-/** 選択中の駐車枠と同じ枠を指定方向へ隙間なく連続生成する。 */
-function createAdjacentSpaces(direction) {
-  const source = getSelectedObject();
-  const layout = getCurrentLayout();
-  if (!source || source.objectType !== "parkingSpace" || !layout) {
-    return;
+/** 2つの枠の4軸へ投影して、白線だけの共有と面の重なりを区別する。 */
+function parkingOverlap(a, b) {
+  const dx = b.x + b.width/2 - a.x - a.width/2;
+  const dy = b.y + b.height/2 - a.y - a.height/2;
+  const angles = [a,b].map(o => (o.rotation || 0)*Math.PI/180);
+  const radius = (o, angle) => (Math.abs(Math.cos(angle))*o.width + Math.abs(Math.sin(angle))*o.height)/2;
+  for (const base of angles) {
+    for (const axis of [base, base + Math.PI/2]) {
+      const distance = Math.abs(dx*Math.cos(axis) + dy*Math.sin(axis));
+      if (distance >= radius(a, angles[0]-axis) + radius(b, angles[1]-axis) - .0001) return false;
+    }
   }
-  const count = Math.max(1, Math.min(50, Number(elements.adjacentCount?.value) || 1));
-  const radians = (Number(source.rotation) || 0) * Math.PI / 180;
-  const sourceWidth = Number(source.width) || OBJECT_DEFAULTS.parkingSpace.width;
-  const sourceHeight = Number(source.height) || OBJECT_DEFAULTS.parkingSpace.height;
-  const local = {
-    right: [sourceWidth, 0],
-    left: [-sourceWidth, 0],
-    down: [0, sourceHeight],
-    up: [0, -sourceHeight],
-  }[direction];
-  if (!local) {
-    return;
-  }
-  const stepX = local[0] * Math.cos(radians) - local[1] * Math.sin(radians);
-  const stepY = local[0] * Math.sin(radians) + local[1] * Math.cos(radians);
-  let lastUid = source.uid;
+  return true;
+}
 
-  for (let index = 1; index <= count; index += 1) {
+function parkingExtents(item, rotation) {
+  const angle = rotation*Math.PI/180;
+  const c = Math.abs(Math.cos(angle)), s = Math.abs(Math.sin(angle));
+  return {rx:(c*item.width + s*item.height)/2, ry:(s*item.width + c*item.height)/2};
+}
+
+function placeBeside(source, copy, layout, directions) {
+  const angle = (source.rotation || 0)*Math.PI/180;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const across = (source.width + copy.width)/2, along = (source.height + copy.height)/2;
+  const head = (copy.height - source.height)/2;
+  const {rx, ry} = parkingExtents(copy, source.rotation || 0);
+  const steps = {right:[across, head], left:[-across, head], down:[0, along], up:[0, -along]};
+  for (const direction of directions) {
+    const [u,v] = steps[direction];
+    const cx = source.x + source.width/2 + u*cos - v*sin;
+    const cy = source.y + source.height/2 + u*sin + v*cos;
+    if (cx < rx-1e-7 || cy < ry-1e-7 || cx+rx > layout.canvas.width+1e-7 || cy+ry > layout.canvas.height+1e-7) continue;
+    const candidate = {...copy, x:cx-copy.width/2, y:cy-copy.height/2, rotation:source.rotation || 0};
+    if (layout.objects.some(o => o.objectType === "parkingSpace" && parkingOverlap(candidate,o))) continue;
+    Object.assign(copy, candidate);
+    return true;
+  }
+  return false;
+}
+
+function reportPlacement(blocked) {
+  const message = document.querySelector("#placement-message");
+  message.textContent = blocked ? "ほかの駐車枠か図面の端に当たるため、配置を止めました。別の方向か枠を選んでください。" : "";
+}
+
+/** 方向は選択した駐車枠の向きを基準にする。途中に既存枠があればそこで止める。 */
+function createAdjacentSpaces(direction, count = Number(elements.adjacentCount.value) || 1) {
+  let source = getSelectedObject();
+  const layout = getCurrentLayout();
+  if (!layout || source?.objectType !== "parkingSpace" || isObjectLocked(source)) return;
+  const directions = direction ? [direction] : ["right","left","down","up"];
+  const requested = Math.min(50, Math.max(1, Math.floor(count)));
+  let added = 0;
+  for (; added < requested; added++) {
     const copy = structuredClone(source);
+    if (!placeBeside(source, copy, layout, directions)) break;
     copy.uid = createUid("parkingSpace");
     delete copy.spaceNumber;
     assignParkingSpaceNumber(copy, layout);
-    /* 回転時も共有辺がずれないよう、連続生成だけは4桁精度を保持する。 */
-    copy.x = Math.round((Number(source.x) + stepX * index) * 10000) / 10000;
-    copy.y = Math.round((Number(source.y) + stepY * index) * 10000) / 10000;
-    if (copy.x < 0 || copy.y < 0
-        || copy.x + copy.width > layout.canvas.width
-        || copy.y + copy.height > layout.canvas.height) {
-      break;
-    }
     layout.objects.push(copy);
-    lastUid = copy.uid;
+    source = copy;
   }
-
-  state.selectedUid = lastUid;
-  saveLocal();
-  render();
+  if (added) {
+    state.selectedUid = source.uid;
+    saveLocal();
+    render();
+    elements.canvas.querySelector(".map-object.selected")?.scrollIntoView({block:"nearest",inline:"nearest"});
+  }
+  reportPlacement(added < requested);
 }
 
 /** 選択オブジェクトを90度単位で回転する。 */
@@ -2786,6 +2727,8 @@ function appendPhotoParkingMarking(node) { mapDisplay.appendPhoto(node); }
 
 /** 背景と全オブジェクトを現在の編集状態から描画する。 */
 function render() {
+  reportPlacement(false);
+  document.querySelector("#size-readout").hidden = true;
   if (!state.facilityId) { elements.canvas.replaceChildren(); elements.canvas.classList.remove("has-photo", "has-selection", "has-editable-selection"); return; }
   const layout = ensureLayout(state.facilityId);
   initializePhotoScale(layout);
@@ -2970,9 +2913,9 @@ function moveDrag(event) {
   const initialPosition = clampObjectPosition(item, rawX, rawY, layout);
   const snapped = event.altKey ? initialPosition : snapObjectPosition(item, initialPosition.x, initialPosition.y);
   const finalPosition = clampObjectPosition(item, snapped.x, snapped.y, layout);
-  item.x = Math.round(finalPosition.x * 10000) / 10000;
-  item.y = Math.round(finalPosition.y * 10000) / 10000;
-  showSnapGuides(snapped.guideX, snapped.guideY);
+  item.x = finalPosition.x;
+  item.y = finalPosition.y;
+  showObjectGuides(item, snapped.u, snapped.v);
   const node = elements.canvas.querySelector(`[data-uid="${CSS.escape(item.uid)}"]`);
   if (node) {
     node.style.left = `${item.x}px`;
@@ -3052,6 +2995,7 @@ function updateSettings() {
   const item = getSelectedObject();
   elements.emptySettings.hidden = Boolean(item);
   elements.form.hidden = !item;
+  document.querySelector(".adjacent-generator").hidden = item?.objectType !== "parkingSpace";
   if (!item) {
     return;
   }
@@ -3180,16 +3124,9 @@ function updateSelectedFromForm() {
     elements.spacePreview.textContent = mapDisplay.spaceName(item);
   }
   item.name = elements.name.value.trim() || item.uid;
-  const requestedPosition = clampObjectPosition(
-    item,
-    Number(elements.x.value) || 0,
-    Number(elements.y.value) || 0,
-    layout,
-  );
-  item.x = Math.round(requestedPosition.x * 100) / 100;
-  item.y = Math.round(requestedPosition.y * 100) / 100;
-  elements.x.value = String(item.x);
-  elements.y.value = String(item.y);
+  // 番号・名称だけの編集で、小数寸法や斜めの共有辺を丸めない。
+  const inputX = Number(elements.x.value) || 0;
+  const inputY = Number(elements.y.value) || 0;
   item.rotation = Number(elements.rotation.value) || 0;
   {
     const minimumSize = getMinimumObjectSize(item);
@@ -3317,9 +3254,9 @@ function updateSelectedFromForm() {
     item.guideTarget = elements.guideTarget.checked;
     item.buildingId = elements.buildingId.value.trim();
   }
-  const finalPosition = clampObjectPosition(item, item.x, item.y, layout);
-  item.x = Math.round(finalPosition.x * 10000) / 10000;
-  item.y = Math.round(finalPosition.y * 10000) / 10000;
+  const finalPosition = clampObjectPosition(item, inputX, inputY, layout);
+  item.x = finalPosition.x;
+  item.y = finalPosition.y;
   if (item.objectType === "roadSign") {
     attachRoadSignToSurface(item, layout);
   }
@@ -3337,6 +3274,9 @@ function duplicateSelected() {
     return;
   }
 
+  if (item.objectType === "parkingSpace" && elements.snapEnabled.checked && elements.parkingSnapStrong.checked) {
+    return createAdjacentSpaces(null, 1);
+  }
   const copy = structuredClone(item);
   copy.uid = createUid(item.objectType);
 

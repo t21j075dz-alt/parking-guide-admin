@@ -56,7 +56,7 @@ const {chromium}=require("playwright");
     await page.evaluate(()=>{
       const layout=getCurrentLayout();
       layout.objects=[
-        {uid:"space_001",objectType:"parkingSpace",x:600,y:350,width:140,height:200,rotation:0,spaceNumber:"001"},
+        {uid:"space_001",objectType:"parkingSpace",x:600,y:350,width:140,height:200,rotation:0,spaceNumber:"007",spaceGroup:"B"},
         {uid:"space_002",objectType:"parkingSpace",x:850,y:350,width:140,height:200,rotation:25,spaceNumber:"002"},
       ];
       render();
@@ -69,6 +69,7 @@ const {chromium}=require("playwright");
     assert.equal(await page.locator("#alignment-export").isEnabled(),false);
     assert.equal(await page.locator("#alignment-space-count").textContent(),"登録区画 2件");
 
+    assert.ok((await page.locator("#alignment-map .camera-slot-label").allTextContents()).includes("B-7"));
     const zoom=page.locator("#alignment-map-zoom");
     const fitting=await page.locator("#alignment-map").getAttribute("viewBox");
     await zoom.click();
@@ -113,6 +114,8 @@ const {chromium}=require("playwright");
     assert.equal(await page.locator("#alignment-project").isEnabled(),true);
     await page.locator("#alignment-project").click();
     assert.equal(await page.locator("#alignment-camera-overlay polygon").count(),2);
+    assert.ok((await page.locator("#alignment-camera-overlay .camera-slot-label").allTextContents()).includes("B-7"));
+    assert.equal(await page.locator("#alignment-camera-overlay .camera-slot-label").first().getAttribute("pointer-events"),"none");
     assert.match(await page.locator("#alignment-quality").textContent(),/採用6点/);
     assert.equal(await page.locator("#alignment-export").isEnabled(),false);
     // A deliberately mismatched seventh pair must be flagged, not silently exported.

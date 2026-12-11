@@ -161,7 +161,7 @@
   if(existingAdvanced)advanced.append(existingAdvanced);
   toolbar.append(advanced);
 
-  // 区画線の調整や連続配置も折り畳める。入力値とイベントは移動後も保持する。
+  // 区画線の調整も折り畳める。入力値とイベントは移動後も保持する。
   function collapseSection(selector,title){
     const node=inspector.querySelector(selector);
     if(!node)return;
@@ -173,7 +173,6 @@
     details.append(summary,node);
   }
   collapseSection(".parking-marking-settings","区画線の形・色・太さ");
-  collapseSection(".adjacent-generator","同じ種類の枠を連続配置");
 
   // 左にたくさんある追加ツールは一括で開閉可能にする。
   const toolControls=document.createElement("div");
@@ -238,7 +237,7 @@
       focus:"集中モード",unfocus:"通常表示に戻す",
       dimension:"図面の寸法",addLabel:"駐車枠",add:"＋ 追加",
       advanced:"回転・詳細",foldAll:"すべて閉じる",expandAll:"すべて開く",toolTitle:"追加するものを選択",
-      marking:"区画線の形・色・太さ",adjacent:"同じ種類の枠を連続配置"
+      marking:"区画線の形・色・太さ"
     };
     const en={
       more:"More actions",tools:"Add objects",closeTools:"Hide tools",
@@ -246,7 +245,7 @@
       focus:"Focus mode",unfocus:"Exit focus mode",
       dimension:"Canvas size",addLabel:"Parking",add:"+ Add",
       advanced:"Rotate & more",foldAll:"Collapse all",expandAll:"Expand all",toolTitle:"Add objects",
-      marking:"Parking lines and color",adjacent:"Add adjacent spaces"
+      marking:"Parking lines and color"
     };
     const t=english?en:ja;
     moreSummary.textContent=t.more;
@@ -267,7 +266,6 @@
     foldAll.textContent=sections.length&&sections.every(d=>!d.open)?t.expandAll:t.foldAll;
     const headings=inspector.querySelectorAll(".admin-inspector-extra > summary");
     if(headings[0])headings[0].textContent=t.marking;
-    if(headings[1])headings[1].textContent=t.adjacent;
   }
   new MutationObserver(()=>{
     syncLanguageLabels();
