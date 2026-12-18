@@ -94,7 +94,6 @@
     }
     if (wasRecording !== recording || (recording ? mode.value === "live" : mode.value !== "live")) {
       mode.value = recording ? "video" : "live";
-      $("vision-publish").checked = false;
       $("vision-record-people").checked = false;
       $("vision-loop").checked = false;
       $("vision-media").value = "";

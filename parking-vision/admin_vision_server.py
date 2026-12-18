@@ -185,6 +185,11 @@ def build_command(data, directory):
         command += ["--video", media_path(data.get("media"), VIDEOS)]
         if data.get("loop") is True:
             command += ["--loop-video"]
+        if profile=="nikko_video" and data.get("verifiedEmpty"):
+            verified=validate_ids(data["verifiedEmpty"])
+            if not set(verified)<=set(cfg.get("space_zones",{})):
+                raise ValueError("空き確認済みの区画は校正済みの区画から指定してください")
+            command += ["--verified-empty",",".join(verified)]
     if data.get("publish") is True:
         access = data.get("_access")
         if not access:
@@ -221,7 +226,7 @@ def launch(data):
     if old:
         shutil.rmtree(old, ignore_errors=True)
     LOG.clear()
-    JOB.update(process=process, mode=data["mode"], profile=data["profile"], exit=None, directory=directory)
+    JOB.update(process=process, mode=data["mode"], profile=data["profile"], exit=None, directory=directory, publish=data.get("publish") is True)
     if auth is not None:
         try:
             process.stdin.write(auth + "\n")
@@ -337,6 +342,7 @@ class Handler(BaseHTTPRequestHandler):
                             profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
                                            "camera":cfg.get("source"), "backend":cfg.get("camera_backend", "auto"), "cameraId":cfg["camera_id"], "facility":cfg["facility_id"],
                                            "detectionAreaPoints":len(cfg.get("detection_area") or []),
+                                           "zoneChoices":[{"uid":uid,"label":(cfg.get("space_labels") or {}).get(uid,uid)} for uid in cfg.get("space_zones",{})],
                                            "gate":cfg.get("pedestrian_gate") or {},
                                            "history":daily_history(cfg["facility_id"],cfg["camera_id"]) if p in ("usb","camo") else []}
                         except (OSError, ValueError):
@@ -354,7 +360,13 @@ class Handler(BaseHTTPRequestHandler):
                             summary = json.loads((directory/"pedestrian.json").read_text(encoding="utf-8"))
                         except (OSError,ValueError):
                             pass
-                    return self.json({"pedestrian":summary, "approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
+                    guidance=None
+                    if directory:
+                        try:
+                            guidance=json.loads((directory/"guidance.json").read_text(encoding="utf-8"))
+                        except (OSError,ValueError):
+                            pass
+                    return self.json({"guidance":guidance,"publishRequested":JOB.get("publish",False),"pedestrian":summary, "approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
                         "exit":JOB["exit"], "log":list(LOG), "profiles":profiles,
                         "preview":bool(directory and (directory/"preview.jpg").is_file()),
                         "gate_preview":bool(directory and (directory/"gate-preview.jpg").is_file())})

@@ -870,6 +870,8 @@ def main():
         return False
     last_preview = 0.0
     last_readback = -1e9
+    last_public_check = -1e9
+    from guidance_publish import public_status, set_live_visibility, write_guidance_state
     from video_demo_support import (
         require_demo_mode, parse_verified_empty, draw_demo_watermark,
         verify_overlay_with_operator, demo_status_rows, set_demo_visibility,
@@ -984,6 +986,13 @@ def main():
             verify_cloud_layout(writer, config)
 
     zones = config["space_zones"]
+    managed_visibility = writer is not None and (video_mode or control is not None)
+    def change_visibility(value):
+        if video_mode:
+            set_demo_visibility(writer,value,config["facility_id"])
+        elif managed_visibility:
+            set_live_visibility(writer,value,config["facility_id"])
+    write_guidance_state(control,"waiting" if writer else "local",total=len(zones))
     detection_area = config.get("detection_area") or []
     if detection_area:
         print("【カメラ判定範囲】指定した多角形の内側だけを推論・追跡・集計します。外側は除外。")
@@ -1116,7 +1125,7 @@ def main():
                 print("【自宅録画の初期状態】全区画「空き」から開始します。"
                       "車両が検出された区画は5秒間の確定まで「確認中」です。")
             if writer:
-                set_demo_visibility(writer, False, config["facility_id"])
+                change_visibility(False)
                 if nikko_replay:
                     # 前回の録画にだけ映っていた区画の空き判定を失効。
                     # 公開OFFの間に完了させ、失敗時は公開しない。
@@ -1124,6 +1133,8 @@ def main():
                 print("【録画実演】判定データの送信後、この実験施設だけ共有をONにします。")
             # 確認画面や認証にかかった時間は動画の再生時間に含めない。
             recording.reset_clock_after_confirmation()
+        elif managed_visibility:
+            change_visibility(False)
         print("【画角】iPhone/Camoのレンズ・ズーム・トリミング設定は端末側をご確認ください。")
         # 生映像とYOLO判定済み映像は同じ実験フォルダに別々に保存する。
         visual_recorder = YoloVisualRecorder(
@@ -1382,7 +1393,10 @@ def main():
                 write_preview(control, annotated, cv2)
                 write_preview(control, frame, cv2, "gate-preview.jpg")
                 last_preview = time.monotonic()
-            should_send = changed or now - last_push >= 5 or (bool(pending_sessions) and now - last_push >= 1)
+            # Publish phase changes promptly, and refresh freshness every 2 seconds
+            # (rate limit to at most one write per second during rapid motion).
+            heartbeat = 2 if writer and control is not None else 5
+            should_send = (changed and now-last_push>=1) or now-last_push>=heartbeat or (bool(pending_sessions) and now-last_push>=1)
             if should_send:
                 if writer:
                     rows = (demo_status_rows(config, statuses, utc_now(), demo_phases)
@@ -1420,17 +1434,27 @@ def main():
                                 }], "facility_id,camera_id")
                             except (error.URLError, error.HTTPError, OSError, KeyError) as safety_exc:
                                 print(f"安全警告の共有に失敗: {type(safety_exc).__name__}")
-                        if video_mode and not demo_visible:
-                            set_demo_visibility(writer, True, config["facility_id"])
-                            demo_visible = True
+                        if managed_visibility and not demo_visible:
+                            change_visibility(True)
+                            demo_visible=True
+                        if control is not None and (now-last_public_check>=5 or last_public_check<0):
+                            last_public_check=now
+                            try:
+                                public=public_status(writer,rows)
+                                status=("active" if public["confirmed"]==public["total"] else
+                                        "partial" if public["visible"] else "hidden")
+                                write_guidance_state(control,status,**public)
+                            except (error.URLError,OSError,ValueError,KeyError,TypeError):
+                                write_guidance_state(control,"unverified",total=len(rows))
                         # 追跡IDは同じカメラ稼働中だけ有効。車の画像は保存しない。
                         session_rows = {entry.session_id: entry.row() for entry in tracks.vehicles.values()}
                         for sid, event in pending_sessions.items():
                             session_rows.setdefault(sid, event)  # 終了済みイベントのみ復元する
                         writer.upsert("parking_vehicle_sessions", list(session_rows.values()), "session_id")
                         pending_sessions.clear()
-                    except (error.URLError, error.HTTPError, OSError, KeyError) as exc:
-                        print(f"クラウド共有に失敗: {exc}（認証・権限・通信をご確認ください）")
+                    except (error.URLError, error.HTTPError, OSError, ValueError, KeyError) as exc:
+                        write_guidance_state(control,"error",total=len(rows))
+                        print(f"クラウド共有に失敗: {type(exc).__name__}（認証・権限・通信をご確認ください）")
                 if changed or now - last_print >= 5:
                     print(" / ".join(f"{uid}={STATUS_NAMES[status]}" for uid, status in statuses.items()))
                     last_print = now
@@ -1464,12 +1488,13 @@ def main():
         if segmentation_diagnostic_recorder is not None:
             segmentation_diagnostic_recorder.close()
         recording.close()  # 停止・通信断時にも動画とCSVを確定する。
-        if writer and video_mode:
+        if managed_visibility:
             try:
-                set_demo_visibility(writer, False, config["facility_id"])
-            except (error.URLError, error.HTTPError, OSError, ValueError) as exc:
-                print(f"【重要】録画実演の共有OFFに失敗しました。"
-                      f"20秒で古い状態は無効になりますが管理者が公開設定を確認してください: {exc}")
+                change_visibility(False)
+                write_guidance_state(control,"stopped",total=len(zones))
+            except (error.URLError,error.HTTPError,OSError,ValueError):
+                write_guidance_state(control,"stop_error",total=len(zones))
+                print("【重要】利用者アプリの公開OFFに失敗しました。20秒で古い状態は無効になりますが公開設定を確認してください。")
         if video_mode and args.share_recorded_stills and snapshots is not None:
             try:
                 snapshots.disable_public()

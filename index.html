@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261218-detection-area"></script>
+<script defer src="./admin-vision-control.js?v=20261218-guide-live"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -40,8 +40,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261218-detection-area">
-<script defer src="./admin-modes.js?v=20261218-detection-area"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261218-guide-live">
+<script defer src="./admin-modes.js?v=20261218-guide-live"></script>
 <script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
 <body data-admin-locked="true">
@@ -157,11 +157,16 @@
 </div>
 <section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row" data-vision-live-only><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p data-vision-live-only id="vision-history" style="white-space:pre-line"></p></section>
 <label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
-<label class="check-row"><input id="vision-publish" type="checkbox">区画データをSupabaseへ送信（画像判定は不可）</label>
+<details id="vision-initial-empty-box" hidden><summary>日光録画の冒頭で空きと確認した区画（任意）</summary>
+<p class="muted">元録画の最初の映像を目視し、車や障害物がいないと確認した区画だけ選択してください。未選択は未確認から開始し、出庫などの検知後に案内対象になります。</p>
+<label>目視確認済みの空き区画（Ctrl / Shiftで複数選択）<select id="vision-initial-empty" multiple size="5"></select></label>
+</details>
 <label class="check-row" data-vision-recording-only><input id="vision-loop" type="checkbox">録画を繰り返す</label>
-<p id="vision-auth" hidden class="muted">現在ログイン中の管理者認証を使用します。再入力は不要です。</p>
-<p class="muted" data-vision-recording-only><strong>録画は過去の実験データです。現在の空き状況ではありません。</strong> 通常は送信せずに判定してください。実演の送信は確認してから開始します。静止画は送信できません。</p><p class="muted" data-vision-live-only>公開設定は空き状況タブで確認できます。</p>
-<button type="button" id="vision-start">判定を開始</button>
+<p class="muted" data-vision-recording-only><strong>録画は過去の実験データです。現在の空き状況ではありません。</strong> 実験用施設の利用者アプリで録画の案内を試せます。</p>
+<div class="tool-list"><button type="button" id="vision-start-shared" class="drive-primary-action">利用者アプリへ反映して判定開始</button>
+<button type="button" id="vision-start">ローカルのみで判定開始</button></div>
+<p id="vision-guidance-status" role="status" aria-live="polite" class="muted">利用者アプリへの反映：未開始</p>
+<a href="https://t21j075dz-alt.github.io/parking-guide-user/" target="_blank" rel="noopener noreferrer">利用者アプリを開く</a>
 <button type="button" id="vision-stop">判定を停止</button>
 <p id="vision-job" role="status" aria-live="polite"></p>
 <p id="vision-action-error" role="alert" style="color:var(--danger, #b91c1c)"></p>
