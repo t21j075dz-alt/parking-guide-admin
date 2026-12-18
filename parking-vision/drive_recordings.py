@@ -220,9 +220,11 @@ def connect(directory, config=None):
 def list_drive(service, query):
     files, page = [], None
     while True:
-        result = service.files().list(q=query, spaces="drive", page_size=100,
+        # googleapiclient's discovery-generated methods use Drive's camelCase
+        # parameter names, including pageSize and pageToken.
+        result = service.files().list(q=query, spaces="drive", pageSize=100,
             fields="nextPageToken,files(id,name,size,md5Checksum,appProperties,trashed)",
-            page_token=page).execute(num_retries=2)
+            pageToken=page).execute(num_retries=2)
         files.extend(result.get("files", []))
         page = result.get("nextPageToken")
         if not page:

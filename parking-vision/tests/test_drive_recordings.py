@@ -87,6 +87,24 @@ class DriveRecordingTests(unittest.TestCase):
                 d.prop("sha256",value if value != None and value != 42 else "'")
         self.assertEqual(d.prop("camera","camera-1"),"appProperties has { key='camera' and value='camera-1' }")
 
+    def test_drive_search_uses_actual_api_parameter_names_and_paginates(self):
+        # A permissive Mock accepts misspelled kwargs. Match the SDK signature
+        # explicitly to reject unknown keyword names just like googleapiclient.
+        calls=[]
+        service=Mock()
+        def strict_list(*, q, spaces, pageSize, fields, pageToken):
+            calls.append((q,spaces,pageSize,fields,pageToken))
+            request=Mock()
+            request.execute.return_value=(
+                {"files":[{"id":"one"}], "nextPageToken":"next"}
+                if pageToken is None else {"files":[{"id":"two"}]})
+            return request
+        service.files.return_value.list.side_effect=strict_list
+        rows=d.list_drive(service,"trashed = false")
+        self.assertEqual(rows,[{"id":"one"},{"id":"two"}])
+        self.assertEqual([call[4] for call in calls],[None,"next"])
+        self.assertEqual([call[2] for call in calls],[100,100])
+
     def test_storage_folder_existing_reused_and_new_created(self):
         owner="bc8ec4f9-d530-4215-a74c-e08ba24f207c"
         service=Mock()
