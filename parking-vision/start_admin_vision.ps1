@@ -1,7 +1,10 @@
 ﻿param([switch]$InstallDrive)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
+# A dedicated lab environment is selected consistently after explicit setup.
+$labPython = Join-Path $PSScriptRoot ".venv-lab\Scripts\python.exe"
 $candidates = @(
+  $labPython,
   (Join-Path $env:USERPROFILE "parking-yolo-home\.venv-gpu\Scripts\python.exe"),
   (Join-Path $env:USERPROFILE "parking-vision\.venv-cpu\Scripts\python.exe"),
   (Join-Path $PSScriptRoot ".venv\Scripts\python.exe"),
@@ -10,6 +13,13 @@ $candidates = @(
   (Join-Path $env:USERPROFILE "Downloads\parking-yolo-starter\.venv\Scripts\python.exe"),
   "python"
 )
+# Do not silently switch to another Python after explicit lab setup.
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot ".venv-lab")) {
+  if (-not (Test-Path -LiteralPath $labPython -PathType Leaf)) {
+    throw "研究室PC環境が不完全です。研究室PC_初回セットアップ.cmd で確認してください。"
+  }
+  $candidates = @($labPython)
+}
 foreach ($candidate in $candidates) {
   if ($candidate -eq "python") {
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) { continue }

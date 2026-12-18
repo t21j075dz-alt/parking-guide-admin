@@ -1,120 +1,53 @@
-# 研究室PCの初期セットアップ（Windows）
+# 研究室PCの初期セットアップ（Windows / 2026-12-18）
 
-2026年10月30日時点の卒業研究用。GitHubの同一コードを研究室PCに用意し、既存Supabaseプロジェクトをそのまま利用します。研究室PCの実機と管理権限は未確認です。
+最新の管理者アプリ・録画YOLO判定・利用者アプリの自動案内を別のWindows PCで利用する手順。既存のSupabaseを利用し、新しいデータベースは作成しない。
 
-## 事前準備
+## 推奨：使用中の設定とモデルをそのまま移行
 
-Windowsでソフトの導入が許可されていることを確認してください。Git for Windows、Python 3.11または3.12（Python Launcherのpyコマンド含む）を用意してください。研究用の非公開リポジトリへアクセスするため、自分のGitHubアカウントでログインできる必要があります。
+1. 自宅PCの管理者アプリを最新版 main に更新し、一度停止・再起動する。ローカル変更がある場合は強制上書きしない。
+2. ローカル管理者アプリ http://127.0.0.1:8765 の上部「PC移行・ダウンロード」から **ローカル判定環境ZIP** を取得（ソースZIPではなく設定・モデルを含む方）。
+3. USB等、大学の規則で許可された方法で研究室PCに移し、既存の研究フォルダを上書きせず新しい空フォルダに展開する。
+4. Python 3.11または3.12を利用可能にする（大学PCでソフトの導入許可・ネットワーク・空き容量を確認）。ZIP内の `parking-vision/研究室PC_初回セットアップ.cmd` をダブルクリックする。
+5. 専用の `parking-vision/.venv-lab` が作られ、YOLO・TrackTrack・OpenCV・Google Driveの依存関係を導入・確認した後、管理者アプリが起動する。次回以降は `駐車場_管理者アプリを開始.cmd` で同じ環境を使用する。既存のGPU用・システムPython環境は変更しない。CUDAの可否は初期準備画面に表示される。
+6. 同じSupabase管理者IDでログインし、クラウドのマップが読み込まれることを確認する。「動画アップロード」→「Google Drive接続設定」で同じ研究用デスクトップOAuth認証JSONとGoogleアカウントを使って研究室PCを別途認証する。
+7. 「実験録画判定」から録画を取得。日光の固定カメラ共通区画・判定範囲はZIP内の設定を使い、同じ画角の元動画の先頭・中間・末尾で一致を確認する。実カメラのUSB/Camo番号・接続方式・画角は研究室PCで確認し、必ず再登録する。
+8. 「ローカルのみで判定開始」で動作確認後、必要時だけ「利用者アプリへ反映して判定開始」を選択する。ユーザーアプリは録画専用施設を選ぶ。停止時は公開解除を確認する。
 
-- Git公式: https://git-scm.com/install/windows
-- Python公式: https://www.python.org/downloads/windows/
-- venv公式: https://docs.python.org/ja/3.11/library/venv.html
-- YOLO公式: https://docs.ultralytics.com/quickstart
+## 移行範囲
 
-## 1. セットアップ
+| 内容 | 移行方法 |
+| --- | --- |
+| 管理者アプリ、YOLO/TrackTrack、判定範囲設定、録画案内 | 最新のローカル判定環境ZIP |
+| 実験施設のレイアウト・音声・録画一覧 | 同じSupabase管理者IDで取得 |
+| 参照中の学習済みモデル（best.pt等） | ZIP（存在するローカルモデルのみ） |
+| 日光の固定カメラ共通区画、区画番号、映像サイズ・判定範囲 | ZIP。画角一致の目視確認は必要 |
+| 元動画 | Google Driveの既存録画一覧から取得（または個別に移す） |
+| Google OAuth、Supabaseセッション | 各PCで再認証。認証情報はZIPに入らない |
+| Python仮想環境、GPUドライバ | 各PCで準備。PC間コピーはしない |
 
-PowerShellで次を実行してください。
+ZIP直下の `TRANSFER-MANIFEST.json` に、移行された設定・モデルと不足モデル・不足ソースが記録される。不足した独自モデルは信頼できる移行元から個別に移し、設定のモデル参照先を確認する。標準YOLOへの変更は同じ精度条件とは扱わない。
 
-~~~powershell
+## GitHubから新規導入する場合
+
+個別校正・学習済みモデルが不要な新規PC、または別途移行済みのPCでは、Gitが導入済みならPowerShellから以下も利用できる。
+
+```powershell
 cd $env:USERPROFILE
 git clone https://github.com/t21j075dz-alt/parking-guide-admin.git
-cd .\parking-guide-admin
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup_lab_pc.ps1
-~~~
+cd .\parking-guide-admin\parking-vision
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup_lab_admin.ps1
+```
 
-すでに管理アプリのフォルダがある場合は、cloneを省き、既存フォルダに移動しgit pull --ff-onlyで更新してから実行します。ローカルの変更は上書きせず、問題があれば処理を停止します。
+すでにGit管理されているフォルダならcloneを省き、mainであることとローカル変更がないことを確認して `git pull --ff-only` を実行する。ZIP版はGit管理されないので、次回は移行元から新しいZIPを取得し、別の空フォルダに展開する。研究室PC独自の新しい設定がある場合はバックアップし、誤って置き換えない。
 
-自動で取得するのは次の3件です。
+旧版の3リポジトリ向け `setup_lab_pc.ps1`、旧モデルコピー用オプション、`check_lab_pc.ps1` は従来の比較実験向けに残している。今回の統合管理者アプリの準備には上記の専用CMDを推奨する。
 
-- 研究用管理アプリ：ユーザーフォルダの parking-guide-admin
-- 利用者アプリ：ユーザーフォルダの parking-guide-user
-- YOLO本体：ユーザーフォルダの parking-vision （GitHub上のリポジトリ名はparking-vision-research）
+## 確認事項
 
-さらに、parking-vision内の .venv-cpu にPython環境を作成し、管理者アプリのparking-vision/requirements.txtを使用してライブラリを導入・基本動作確認します。クラウドへの送信・カメラ共有は開始しません。
+- 旧データや既存設定を上書きせず、認証JSON・トークン・パスワード・元映像をGitHubへ登録しない。
+- 同一施設へ複数のPCから同時に判定送信しない。研究室で共有判定する前に自宅PC側の同施設の共有を停止する。
+- Google DriveのOAuth認証・録画取得・YOLO推論・ユーザー側案内は実機で確認する。
+- カメラ、GPU、処理速度が違えばFPSや判定結果も変わり得る。同一コードと同一モデルだけでは同じ結果を保証しない。
+- 実際の大学PCの権限、Python導入・ネットワーク状況、GPUは未確認。初回インストールには時間がかかる場合がある。
 
-## 2. 学習済みモデルを移す
-
-自宅デスクトップから**実際に使用している学習済みbest.pt**を、USB等で研究室PCへ移してください。これまでの環境の候補は以下です。
-
-- ユーザーフォルダの parking-yolo-home/runs/parking_objects/visdrone_finetune_v1/weights/best.pt
-- ユーザーフォルダの parking-vision/weights/visdrone_finetune_best.pt
-
-研究室PCのEドライブにモデルを一時保存した例です。
-
-~~~powershell
-cd "$env:USERPROFILE\parking-guide-admin"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\setup_lab_pc.ps1 -ModelPath "E:\研究用\best.pt"
-~~~
-
-コピー先は、研究室PCのユーザーフォルダの parking-vision/weights/visdrone_finetune_best.pt です。既存のモデルと異なるファイルがあった場合、上書きせず停止します。ファイル内容のSHA-256でコピーを照合します。
-
-**Pythonの仮想環境フォルダをPC間でコピーしないでください。** 各PCで作成します。学習モデルと動画はGitHubに含まれていません。
-
-## 3. 動画・設定ファイルを別途移す
-
-自宅の parking-guide-admin/parking-vision フォルダから、必要なファイルだけ研究室PCの同じ場所にコピーします。
-
-| ファイル | 役割 |
-| --- | --- |
-| config_video_demo.json | 録画のループ判定をする設定 |
-| config_from_laptop.json | 録画設定を最初に生成する場合の元設定 |
-| config.json | 自宅USBカメラ用設定。別PCでは再確認が必要 |
-| config_camo.json | Camo用設定。接続先・区画の再確認が必要 |
-| 元の映像_001.mp4等 | 録画実験の入力動画 |
-| 研究CSV・出力フォルダ | 過去の比較実験を続ける場合だけ |
-
-YOLO判定枠をすでに描いた出力動画を、元動画の代わりに入力しないでください。持ち運びは学内の個人情報・撮影データの取扱規則に従ってください。
-
-**移行後に各JSONの vehicle_model のパスを研究室PCの実際のモデル保存先へ直すことが必要です。** configファイルはバックアップしてから編集してください。Supabaseの公開用接続先は既存のプロジェクトと一致するか確認します。service_roleや秘密鍵、パスワードをGitHubへ追加しないでください。
-
-参考：存在する設定ファイルだけバックアップし、vehicle_modelを新PCのモデルに置き換える方法です。
-
-~~~powershell
-$folder = Join-Path $env:USERPROFILE "parking-guide-admin\parking-vision"
-$model = Join-Path $env:USERPROFILE "parking-vision\weights\visdrone_finetune_best.pt"
-if (-not (Test-Path -LiteralPath $model)) { throw "モデルファイルがありません" }
-foreach ($name in @("config.json", "config_video_demo.json", "config_camo.json")) {
-    $file = Join-Path $folder $name
-    if (-not (Test-Path -LiteralPath $file)) { continue }
-    Copy-Item -LiteralPath $file -Destination ($file + ".before-lab-path.bak")
-    $settings = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
-    $settings.vehicle_model = $model
-    [System.IO.File]::WriteAllText($file, ($settings | ConvertTo-Json -Depth 30), [System.Text.UTF8Encoding]::new($false))
-    Write-Host "更新: $name"
-}
-~~~
-
-## 4. 動作テスト
-
-学習モデル、録画用設定、元動画が移ったら、まずクラウドに送らないモードで確認します。
-
-~~~powershell
-cd "$env:USERPROFILE\parking-guide-admin\parking-vision"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\start_video_demo.ps1 -Video "E:\研究動画\映像_001.mp4"
-~~~
-
-動画が末尾に達すると先頭から繰り返されます。QキーまたはCtrl+Cで停止します。最初に映像上の区画枠が正しく重なっているか確認してください。
-
-共有テストは、録画動画でYOLO案内を実演.cmdを開き、録画実演専用への共有を選んで明示的に承認します。録画の状態を実カメラ施設へ送ることはできない設計です。研究室での初回確認では共有を選ばないでください。
-
-## 5. 実カメラ・Camoの注意点
-
-- USBカメラ番号・Camoの接続状態はPCごとに違うので、映像を目視して再選択します。
-- 映像の画角や設置位置が変わったときは駐車区画の再校正が必要です。自宅カメラ用の校正座標は研究室カメラへそのまま転用しません。
-- 別の場所で撮影した映像を自宅駐車場の現在の空き情報として送信しないでください。
-- 同じ施設IDへ複数PCから同時にライブ送信しないでください。
-- 研究室PCにNVIDIA GPUがない場合でもCPU判定は可能ですが、FPSや処理時間は変わります。
-
-## 6. 普段の更新
-
-コードを更新した後は、各PCで次を実行します。
-
-~~~powershell
-git -C "$env:USERPROFILE\parking-guide-admin" pull --ff-only
-git -C "$env:USERPROFILE\parking-guide-user" pull --ff-only
-git -C "$env:USERPROFILE\parking-vision" pull --ff-only
-~~~
-
-GitHubはコードを同期し、Supabaseはレイアウト・状態・音声関連を共有します。学習済みモデル、動画、校正JSON、各PCの録画は各端末に残ります。ブラウザのローカル保存やPWAキャッシュも端末ごとなので、クラウドで保存できたデータと端末だけのデータを区別してください。
-
-ソースが一致していてもカメラやCPU/GPUが違えば判定結果・速度が完全一致するとは限りません。卒業研究の比較実験では、使用モデル、解像度、信頼度、トラッカー、Pythonライブラリのバージョンを記録してください。
+詳細: [管理者アプリと録画判定](ADMIN-VISION-CONTROL.md) / [Google Drive録画連携](GOOGLE-DRIVE-RECORDINGS.md)

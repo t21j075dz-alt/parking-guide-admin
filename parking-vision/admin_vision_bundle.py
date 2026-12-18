@@ -1,13 +1,40 @@
 """Create a local, allowlisted transfer archive. No database secrets or recordings."""
 import json
 import hashlib
+import re
 from pathlib import Path
 import tempfile
 import zipfile
 from admin_vision_contract import PROFILES, PROJECT_URL
+from detection_area import validate_area, validate_coverage
 
 MODEL_KEYS=("vehicle_model","obstacle_model","pedestrian_model")
 CONFIG_KEYS=set("""facility_id camera_id source supabase_url publishable_key vehicle_model obstacle_model pedestrian_model confidence tracking_confidence park_seconds space_uids space_zones entry_zone exit_zone tracker_file image_size occupied_hold_seconds blocked_confirm_seconds reid_window_seconds camera_backend night_vision_mode camera_kind camera_capture_width camera_capture_height camera_capture_fps camera_preview_max_width camera_preview_max_height camera_manual_exposure camera_snapshots_enabled public_snapshots_enabled public_snapshot_masks safety_alerts_enabled safety_pedestrian_threshold safety_bicycle_threshold safety_confirm_seconds safety_clear_seconds safety_monitor_zone pedestrian_gate pedestrian_operations recording_fps recording_segment_seconds yolo_recording_fps video_demo_only""".split())
+
+def portable_calibration(cfg, original, profile):
+    """Keep normalized recorded geometry, but never machine paths or live capture approval."""
+    if "detection_area" in original:
+        area = validate_area(original["detection_area"])
+        validate_coverage(area, cfg.get("space_zones", {}))
+        cfg["detection_area"] = area
+    labels = original.get("space_labels")
+    if isinstance(labels, dict):
+        cfg["space_labels"] = {
+            uid: label for uid, label in labels.items()
+            if uid in cfg.get("space_uids", []) and isinstance(label, str)
+            and re.fullmatch(r"[A-Za-z0-9_-]{1,48}", label)
+        }
+    if profile == "nikko_video":
+        recorded = original.get("recorded_calibration")
+        if isinstance(recorded, dict):
+            width, height = recorded.get("width"), recorded.get("height")
+            if type(width) is int and type(height) is int and min(width, height) > 0:
+                # Only the fixed-camera dimensions are needed for current common calibration.
+                cfg["recorded_calibration"] = {
+                    "width": width, "height": height, "kind": "recorded_video",
+                    "scope": "nikko_fixed_camera",
+                }
+
 
 def build_bundle(root,vision,work):
     root,vision,work=map(Path,(root,vision,work))
@@ -21,7 +48,7 @@ def build_bundle(root,vision,work):
         with zipfile.ZipFile(path,"w",zipfile.ZIP_DEFLATED,compresslevel=3) as z:
             for name in files:
                 relative=Path(name)
-                if relative.is_absolute() or ".." in relative.parts or any(part in (".git",".venv","recordings","reports","dataset") for part in relative.parts):
+                if relative.is_absolute() or ".." in relative.parts or any(part in (".git",".venv",".venv-lab","recordings","reports","dataset") for part in relative.parts):
                     raise ValueError("移行対象のソース一覧が不正です")
                 if relative.suffix.lower() not in (".js",".css",".html",".json",".py",".ps1",".cmd",".sql",".md",".txt",".yaml",".yml",".ts") and relative.name!=".gitignore":
                     raise ValueError("移行対象外のファイル形式です")
@@ -37,8 +64,8 @@ def build_bundle(root,vision,work):
                 original=json.loads(p.read_text(encoding="utf-8-sig"))
                 if original.get("facility_id")!=facility:continue
                 cfg={k:v for k,v in original.items() if k in CONFIG_KEYS}
+                portable_calibration(cfg, original, profile)
                 cfg["supabase_url"]=PROJECT_URL
-                import re
                 key=re.search(r'publishableKey:\s*"([^"]+)"',(root/"sync-config.js").read_text(encoding="utf-8")).group(1)
                 if not key.startswith("sb_publishable_"):raise ValueError("公開用キーを確認できません")
                 cfg["publishable_key"]=key
@@ -66,7 +93,7 @@ def build_bundle(root,vision,work):
                 z.writestr("parking-vision/"+filename,json.dumps(cfg,ensure_ascii=False,indent=2))
                 descriptor["included_configs"].append(filename)
             z.writestr("TRANSFER-MANIFEST.json",json.dumps(descriptor,ensure_ascii=False,indent=2))
-            z.writestr("PC移行手順.txt","1. ZIPを新しい空フォルダに展開。\n2. Python 3.11等の対応環境を用意し、parking-visionで python -m venv .venv、.venv\\Scripts\\python.exe -m pip install -r requirements.txt を実行。GPU環境は既存のセットアップ文書参照。\n3. 駐車場_管理者アプリを開始.cmd を実行し、同じ管理者アカウントでログイン。\n4. マップ自動読込後にカメラ番号・区画・出入口を確認し再登録。録画ファイルは別途コピーし校正。\n5. TRANSFER-MANIFEST.jsonの不足モデルを確認。\n6. 送信OFFで動作検証後に運用開始。\n")
+            z.writestr("PC移行手順.txt","1. ZIPを新しい空フォルダに展開。\n2. Python 3.11または3.12を用意し、parking-vision/研究室PC_初回セットアップ.cmd を実行（YOLO、TrackTrack、Driveの依存関係を専用環境へ導入）。\n3. 同じ管理者アカウントでログイン。次回は駐車場_管理者アプリを開始.cmd。動画アップロードで同じ研究用OAuth認証JSON・Googleアカウントを使ってDriveへ再接続。\n4. マップ自動読込後に実カメラを再登録。日光の同一固定カメラの録画は移行済み共通校正と判定範囲を目視照合。録画はDriveから取得。\n5. TRANSFER-MANIFEST.jsonの不足モデルを確認。\n6. 送信OFFで動作検証後に運用開始。\n")
         return path
     except Exception:
         path.unlink(missing_ok=True)

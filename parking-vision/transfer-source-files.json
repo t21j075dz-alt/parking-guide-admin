@@ -168,5 +168,9 @@
   "parking-vision/Google Drive連携を準備.cmd",
   "GOOGLE-DRIVE-RECORDINGS.md",
   "supabase/sql/parking-drive-recordings.sql",
-  ".gitignore"
+  ".gitignore",
+  "camera-labels.js",
+  "parking-vision/zone_labels.py",
+  "parking-vision/setup_lab_admin.ps1",
+  "parking-vision/研究室PC_初回セットアップ.cmd"
 ]
