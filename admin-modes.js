@@ -29,7 +29,8 @@
       "live-monitor-panel",
       "vision-control-panel",
     ],
-    experiment: ["vision-control-panel", "recording-demo-panel"],
+    upload: ["drive-recordings-panel"],
+    experiment: ["drive-recordings-panel", "vision-control-panel", "recording-demo-panel"],
   };
   const nodes = new Map(),
     homes = new Map();
@@ -56,10 +57,22 @@
   const recordingProfiles = new Set(["home_video", "nikko_video"]);
   const remembered = {live: "usb", recording: "home_video"};
   function configureVision(next) {
+    const local = window.ParkingVisionWorkspace;
+    if (local?.isTransferBusy() && next!==document.body.dataset.adminMode) {
+      alert("動画転送の完了後にタブを切り替えてください。");
+      return false;
+    }
+    if (next === "upload") {
+      if (local && !local.canOpenUpload()) {
+        alert("実行中の判定・校正を停止してから動画アップロードを開いてください。");
+        return false;
+      }
+      // Upload target and queue are independent of the active YOLO profile/map.
+      return true;
+    }
     if (next === "map") return true;
     const recording = next === "experiment";
     const profile = $("vision-profile"), mode = $("vision-mode");
-    const local = window.ParkingVisionWorkspace;
     if (local && !local.canSwitch(recording)) {
       alert("判定または録画転送を停止・完了してから、別の入力用タブへ切り替えてください。");
       return false;
@@ -89,7 +102,6 @@
     }
     for (const node of document.querySelectorAll("[data-vision-recording-only]")) node.hidden = !recording;
     for (const node of document.querySelectorAll("[data-vision-live-only]")) node.hidden = recording;
-    $("drive-recordings-panel").open = recording;
     if (!local?.activeProfile()) {
       if (wasRecording !== recording) profile.dispatchEvent(new Event("change"));
       mode.dispatchEvent(new Event("change"));
@@ -97,9 +109,13 @@
     return true;
   }
   function setMode(next) {
-    if (!["map", "camera", "monitor", "experiment"].includes(next)) return;
+    if (!["map", "camera", "monitor", "upload", "experiment"].includes(next) || next===document.body.dataset.adminMode) return;
     if (!configureVision(next)) return;
     document.body.dataset.adminMode = next;
+    const upload = next === "upload";
+    for(const node of document.querySelectorAll("[data-drive-upload-only]")) node.hidden = !upload;
+    for(const node of document.querySelectorAll("[data-drive-playback-only]")) node.hidden = next !== "experiment";
+    $("drive-panel-title").textContent = upload ? "Google Driveへ動画を保存" : "Google Driveの録画一覧と再生";
     for (const [id, node] of nodes) {
       homes.get(id).after(node);
       node.open = false;
@@ -119,7 +135,7 @@
     workspace.inert = next === "map";
     if (next !== "map") {
       $("admin-mode-title").textContent =
-        next === "camera" ? "カメラ管理" : next === "experiment" ? "実験録画判定" : "空き状況";
+        next === "camera" ? "カメラ管理" : next === "experiment" ? "実験録画判定" : next === "upload" ? "動画アップロード" : "空き状況";
       for (const id of sections[next]) {
         const node = nodes.get(id);
         if (node) {
@@ -187,6 +203,10 @@
     }
   });
   async function logout() {
+    if (window.ParkingVisionWorkspace?.isTransferBusy()) {
+      alert("動画転送・Google Drive操作の完了後にログアウトしてください。");
+      return;
+    }
     if (!confirm("ログアウトしますか？実行中の判定は停止を要求します。"))
       return;
     if (window.ParkingLocalVision)

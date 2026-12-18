@@ -4,6 +4,8 @@
   if (!$("connection")) return;
   if (location.origin !== "http://127.0.0.1:8765") {
     $("connection").textContent = "判定の開始・停止は研究PCから操作してください。";
+    const driveConnection=document.getElementById("drive-connection");
+    if(driveConnection)driveConnection.textContent="動画アップロード・再生は研究PCのローカル管理者アプリ（http://127.0.0.1:8765）から操作してください。";
     return;
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
@@ -294,41 +296,54 @@
   const drive = id => document.getElementById("drive-"+id);
   let driveBusy=false, driveRows=[], cloudSelection=null;
   let driveFolder=null, drivePlaybackId="", drivePlaybackGeneration=0, driveDisplayedContext="";
+  let driveQueue=[], driveProgressPrefix="", driveConnectionAction=false;
+  let driveAutoLoaded=false, driveAuthRevision=0, driveActionRevision=0;
+  const isUploadMode=()=>document.body.dataset.adminMode==="upload";
+  const driveModeVisible=()=>["upload","experiment"].includes(document.body.dataset.adminMode);
   const isRecording = profile => ["home_video","nikko_video"].includes(profile);
   window.ParkingVisionWorkspace = {
+    isTransferBusy() { return driveBusy; },
+    canOpenUpload() { return !running && !busy && !driveBusy; },
     canSwitch(recording) {
       if (busy || driveBusy) return recording === isRecording($("profile").value);
       return !running || recording === isRecording(activeProfile || $("profile").value);
     },
     activeProfile() { return activeProfile; }
   };
-  const driveActions=["credentials","connect","disconnect","pick","captured","upload","list","refresh","download","play","delete","clear-cache"];
+  const driveActions=["credentials","connect","disconnect","pick","captured","upload","upload-target","upload-path","add-path","queue-clear","list","refresh","download","play","delete","clear-cache"];
   function driveContext(){
-    const profile=$("profile").value;
-    if (!["home_video","nikko_video"].includes(profile)) throw Error("録画用の入力設定を選択してください");
-    const layout=typeof getCurrentLayout==="function"?getCurrentLayout():null;
-    if (!layout || layout.facilityId!==expected[profile]) throw Error("録画用の施設を選択してください");
+    const profile=isUploadMode()?drive("upload-target").value:$("profile").value;
+    if (!isRecording(profile)) throw Error("録画用の施設を選択してください");
+    const facility=expected[profile];
+    if(!isUploadMode()){
+      const layout=typeof getCurrentLayout==="function"?getCurrentLayout():null;
+      if (!layout || layout.facilityId!==facility) throw Error("録画用の施設を選択してください");
+    }
     const camera=profiles[profile]?.cameraId || (profile==="home_video"?"home-video-camera-01":"nikko-recording-01");
-    // Video review need not wait for parking-zone calibration or registration.
-    return {facility_id:layout.facilityId,camera_id:camera};
+    // Upload does not change the map or the selected YOLO input.
+    return {facility_id:facility,camera_id:camera};
   }
   function sameDriveContext(row,ctx){return row.facility_id===ctx.facility_id && row.camera_id===ctx.camera_id;}
   function driveSync(){
     if(!drive("list"))return;
     const locked=document.body.dataset.adminLocked==="true";
-    const disabled=driveBusy||running||busy||locked;
+    const disabled=driveBusy||running||busy||locked||!token;
     for(const k of driveActions)drive(k).disabled=disabled;
     let ctxKey="";
-    try{ctxKey=JSON.stringify(driveContext());}catch(_){}
+    try{ctxKey=document.body.dataset.adminMode+":"+JSON.stringify(driveContext());}catch(_){}
     if(ctxKey!==driveDisplayedContext){
       driveDisplayedContext=ctxKey;
       void closeDrivePlayback();showDriveRows();
     }
-    if(disabled || !driveFolder || driveFolder.shared || !ctxKey) drive("upload").disabled=true;
+    drive("upload").disabled=disabled||!isUploadMode()||!driveFolder||driveFolder.shared||!ctxKey||driveQueue.length===0;
+    drive("queue-clear").disabled=disabled||driveQueue.length===0;
+    drive("add-path").disabled=disabled||!drive("upload-path").value.trim();
+    try{drive("upload-camera").textContent="保存先カメラID："+driveContext().camera_id;}
+    catch(_){drive("upload-camera").textContent="保存先施設を選択してください。";}
     let selected=false;
     try{selected=!!selectedDriveRow();}catch(_){}
-    for(const k of ["play","download","delete"])drive(k).disabled=disabled||!selected;
-    drive("view-link").hidden=locked||!selected||!drive("view-link").hasAttribute("href");
+    for(const k of ["play","download","delete"])drive(k).disabled=disabled||!selected||isUploadMode();
+    drive("view-link").hidden=locked||isUploadMode()||!selected||!drive("view-link").hasAttribute("href");
   }
   function setDriveLink(node,url,kind){
     const pattern=kind==="folder"?/^https:\/\/drive\.google\.com\/drive\/folders\/[A-Za-z0-9_-]+$/:/^https:\/\/drive\.google\.com\/file\/d\/[A-Za-z0-9_-]+\/view$/;
@@ -344,13 +359,41 @@
     if(player){drive("player-box").hidden=true;drive("player-name").textContent="";}
     if(old && state.remoteAccessToken){try{await api("drive/playback-close",{id:old},5000);}catch(_){}}
   }
+  function baseName(file){return String(file).split(/[\\/]/).pop();}
+  function renderDriveQueue(){
+    drive("queue-count").textContent="選択した動画："+driveQueue.length+"本";
+    const list=drive("queue-list");
+    list.replaceChildren();
+    for(const file of driveQueue){
+      const li=document.createElement("li");
+      li.textContent=baseName(file);li.title=file;list.append(li);
+    }
+  }
+  function addDrivePaths(paths){
+    const valid=paths.filter(p=>typeof p==="string"&&p.trim());
+    const next=[...new Set([...driveQueue,...valid])];
+    if(next.length>100)throw Error("一度にアップロードできる動画は100本までです");
+    driveQueue=next;renderDriveQueue();
+  }
+  function renderUploadHistory(rows){
+    drive("upload-history-count").textContent=rows.length+"本";
+    const list=drive("upload-history-list");
+    list.replaceChildren();
+    for(const row of rows.slice(0,10)){
+      const li=document.createElement("li");
+      li.textContent=row.file_name+" ｜ "+(Number(row.file_size)/1048576).toFixed(1)+" MB"+
+        (row.captured_at?" ｜ 撮影 "+new Date(row.captured_at).toLocaleString("ja-JP"):"");
+      list.append(li);
+    }
+  }
   function showDriveRows(){
     const select=drive("list"), old=select.value;
     select.replaceChildren(new Option("録画を選択",""));
     let ctx;
     setDriveLink(drive("view-link"),null,"file");
-    try{ctx=driveContext();}catch(_){drive("meta").textContent="録画用の施設・入力設定を選択してください";return;}
+    try{ctx=driveContext();}catch(_){drive("meta").textContent="録画用の施設・入力設定を選択してください";renderUploadHistory([]);return;}
     const rows=driveRows.filter(row=>sameDriveContext(row,ctx));
+    renderUploadHistory(rows);
     for(const row of rows)select.add(new Option(row.file_name+" / "+(Number(row.file_size)/1048576).toFixed(1)+" MB",row.id));
     if(rows.some(row=>row.id===old))select.value=old;
     else if(old)void closeDrivePlayback();
@@ -374,6 +417,8 @@
     const q=data.quota||{};
     const gb=n=>(Number(n)/1e9).toFixed(1)+" GB";
     driveFolder=data.connected ? data.folder||null : null;
+    if(data.connected)drive("connect-message").textContent="Google Driveに接続済みです。";
+    else if(!driveConnectionAction)drive("connect-message").textContent="未接続の場合は認証JSONを選択してください。";
     drive("folder-box").hidden=!driveFolder;
     drive("folder-name").textContent=driveFolder?.name||"";
     setDriveLink(drive("folder-link"),driveFolder?.url,"folder");
@@ -390,26 +435,33 @@
     catch(e){driveRows=[];showDriveRows();await closeDrivePlayback();throw Error("Driveは接続済みですが録画一覧の取得に失敗しました："+e.message);}
     showDriveRows();
   }
-  async function driveAct(fn){
-    if(driveBusy||running||busy)return;
-    driveBusy=true;sync();
+  async function driveAct(fn,connectionAction=false){
+    if(driveBusy||running||busy||!token||document.body.dataset.adminLocked==="true")return;
+    driveBusy=true;driveConnectionAction=connectionAction;
+    const actionRevision=++driveActionRevision;sync();
     const progress=drive("progress");
     progress.hidden=false;progress.removeAttribute("value");
     drive("message").textContent="処理中…";
+    if(connectionAction)drive("connect-message").textContent="Google認証画面を準備しています…";
     let polling=false;
     const timer=setInterval(async()=>{
       if(polling)return;
       polling=true;
       try{
         const p=await api("drive/progress",{},5000);
-        if(!driveBusy)return;
+        if(!driveBusy||actionRevision!==driveActionRevision)return;
         if(p.percent===null)progress.removeAttribute("value");else progress.value=p.percent;
-        if(p.message!=="待機中")drive("message").textContent=p.message+(p.percent===null?"":" "+p.percent+"%");
+        if(p.message!=="待機中"){
+          const status=driveProgressPrefix+p.message+(p.percent===null?"":" "+p.percent+"%");
+          drive("message").textContent=status;
+          if(connectionAction)drive("connect-message").textContent=status;
+        }
       }catch(_){}finally{polling=false;}
     },1500);
-    try{const message=await fn();drive("message").textContent=message||"完了";}
-    catch(e){drive("message").textContent=e.message;}
-    finally{clearInterval(timer);driveBusy=false;progress.hidden=true;sync();}
+    try{const message=await fn();drive("message").textContent=message||"完了";
+        if(connectionAction)drive("connect-message").textContent=message||"完了";}
+    catch(e){drive("message").textContent=e.message;if(connectionAction)drive("connect-message").textContent=e.message;}
+    finally{clearInterval(timer);driveBusy=false;driveConnectionAction=false;driveProgressPrefix="";progress.hidden=true;sync();}
   }
   if(drive("list")){
     drive("connect").addEventListener("click",()=>driveAct(async()=>{
@@ -417,10 +469,10 @@
       if(!file||file.size>50000)throw Error("デスクトップ用のOAuth認証JSONを選択してください");
       let credentials;
       try{credentials=JSON.parse(await file.text());}catch(_){throw Error("認証JSONを読み込めません");}
-      drive("credentials").value="";
       showConnection(await driveCall("connect",{credentials}));
+      drive("credentials").value="";
       await reloadDrive();return "Google Driveに接続しました";
-    }));
+    },true));
     drive("disconnect").addEventListener("click",()=>driveAct(async()=>{
       await closeDrivePlayback();await driveCall("disconnect");driveRows=[];showDriveRows();showConnection({connected:false});
       if(cloudSelection){$("media").value="";cloudSelection=null;}
@@ -428,15 +480,51 @@
     }));
     drive("refresh").addEventListener("click",()=>driveAct(async()=>{await reloadDrive();return "一覧を更新しました";}));
     drive("pick").addEventListener("click",()=>driveAct(async()=>{
-      driveContext();const r=await driveCall("pick");if(r.path){$("media").value=r.path;cloudSelection=null;}
-      return r.path?"動画を選択しました":"選択を取り消しました";
+      if(!isUploadMode())throw Error("動画アップロードタブを開いてください");
+      driveContext();const r=await driveCall("pick",{multiple:true});
+      const paths=Array.isArray(r.paths)?r.paths:(r.path?[r.path]:[]);
+      addDrivePaths(paths);
+      return paths.length?paths.length+"本の動画を選択しました":"選択を取り消しました";
     }));
+    drive("upload-path").addEventListener("input",driveSync);
+    drive("add-path").addEventListener("click",()=>{
+      try{const p=drive("upload-path").value.trim();if(!p)return;addDrivePaths([p]);drive("upload-path").value="";driveSync();}
+      catch(e){drive("message").textContent=e.message;}
+    });
+    drive("queue-clear").addEventListener("click",()=>{
+      driveQueue=[];renderDriveQueue();driveSync();
+    });
+    drive("upload-target").addEventListener("change",()=>{
+      showDriveRows();driveSync();
+    });
     drive("upload").addEventListener("click",()=>driveAct(async()=>{
-      const ctx=driveContext(),value=drive("captured").value;
-      if(cloudSelection)throw Error("登録済み録画です。新しいPC内の動画を選択してください");
-      if(!confirm("選択した録画を非公開のGoogle Driveに保存しますか？"))return "登録を取り消しました";
-      const result=await driveCall("upload",{...ctx,path:$("media").value.trim(),captured_at:value?new Date(value).toISOString():null});
-      await reloadDrive();drive("list").value=result.row.id;driveMeta();return "登録を確認しました";
+      if(!isUploadMode())throw Error("動画アップロードタブを開いてください");
+      if(!driveFolder||driveFolder.shared)throw Error("非公開のGoogle Drive保存先を確認してください");
+      const ctx=driveContext(),value=drive("captured").value,files=[...driveQueue];
+      if(!files.length)throw Error("アップロードする動画を選択してください");
+      const target=drive("upload-target").value==="home_video"?"自宅・録画専用":"道の駅日光・録画専用";
+      if(!confirm(target+"へ "+files.length+"本の録画をアップロードしますか？"))return "アップロードを取り消しました";
+      let completed=0;const authRevision=driveAuthRevision;
+      for(const file of files){
+        if(authRevision!==driveAuthRevision||!state.remoteAccessToken)throw Error("管理者の認証状態が変更されたため転送を停止しました");
+        driveProgressPrefix=(completed+1)+"/"+files.length+"本目 "+baseName(file)+"｜";
+        drive("message").textContent=driveProgressPrefix+"アップロード準備中…";
+        try{
+          const result=await driveCall("upload",{...ctx,path:file,captured_at:value?new Date(value).toISOString():null});
+          if(authRevision!==driveAuthRevision)throw Error("認証状態が変更されました。再ログイン後に登録状況を確認してください");
+          if(!result.row?.id)throw Error("登録結果を確認できません");
+          completed++;
+          // Remove only successfully registered items; the failed and remaining items can be retried.
+          driveQueue=driveQueue.filter(p=>p!==file);renderDriveQueue();
+          driveRows=[result.row,...driveRows.filter(row=>row.id!==result.row.id)];
+          showDriveRows();
+        }catch(e){
+          throw Error(completed+"/"+files.length+"本を登録。 "+baseName(file)+" の登録に失敗："+e.message+"。未完了の動画は選択リストに残しています。");
+        }
+      }
+      driveProgressPrefix="";
+      try{await reloadDrive();}catch(e){return completed+"本の登録を確認しました。一覧更新エラー："+e.message;}
+      return completed+"本の動画をGoogle Driveに登録しました";
     }));
     drive("play").addEventListener("click",()=>driveAct(async()=>{
       const row=selectedDriveRow(),ctx=driveContext();
@@ -480,27 +568,36 @@
       return "キャッシュを削除しました";
     }));
     document.addEventListener("parking:admin-auth",()=>{
-      void closeDrivePlayback();driveRows=[];showDriveRows();showConnection({connected:false});
+      driveAuthRevision++;void closeDrivePlayback();driveRows=[];driveQueue=[];renderDriveQueue();driveAutoLoaded=false;showConnection({connected:false});showDriveRows();
       if(cloudSelection){$("media").value="";cloudSelection=null;}
       drive("message").textContent="接続状態・録画一覧を更新してください";
     });
     drive("list").addEventListener("change",()=>{void closeDrivePlayback();driveMeta();driveSync();});
     $("media").addEventListener("input",()=>{cloudSelection=null;});
     $("profile").addEventListener("change",()=>{void closeDrivePlayback();if(cloudSelection){$("media").value="";cloudSelection=null;}showDriveRows();});
+    function maybeLoadDrive(){
+      if(!driveModeVisible()||!drive("recordings-panel").open||!state.remoteAccessToken||
+         document.body.dataset.adminLocked==="true"||!token||driveBusy||running||busy||driveAutoLoaded)return;
+      driveAutoLoaded=true;
+      return driveAct(async()=>{await reloadDrive();return isUploadMode()?"アップロードする動画を選択してください":"録画一覧を確認できます";});
+    }
+    function driveModeChanged(){
+      driveAutoLoaded=false;
+      if(document.body.dataset.adminMode!=="experiment"||document.body.dataset.adminLocked==="true")void closeDrivePlayback();
+      driveSync();void maybeLoadDrive();
+    }
     drive("recordings-panel").addEventListener("toggle",()=>{
-      if(drive("recordings-panel").open && !driveBusy && !running && document.body.dataset.adminLocked!=="true")
-        driveAct(async()=>{await reloadDrive();return "録画一覧を確認できます";});
-      else if(!drive("recordings-panel").open)void closeDrivePlayback();
+      if(drive("recordings-panel").open){void maybeLoadDrive();}
+      else{driveAutoLoaded=false;void closeDrivePlayback();}
     });
     let lastDriveMode=document.body.dataset.adminMode+":"+document.body.dataset.adminLocked;
     new MutationObserver(()=>{
       const currentMode=document.body.dataset.adminMode+":"+document.body.dataset.adminLocked;
       if(lastDriveMode===currentMode)return;
-      lastDriveMode=currentMode;
-      if(document.body.dataset.adminMode!=="experiment"||document.body.dataset.adminLocked==="true")void closeDrivePlayback();
-      else if(drive("recordings-panel").open && !driveBusy && !running && !busy && token)
-        driveAct(async()=>{await reloadDrive();return "録画一覧を確認できます";});
+      lastDriveMode=currentMode;driveModeChanged();
     }).observe(document.body,{attributes:true,attributeFilter:["data-admin-mode","data-admin-locked"]});
+    // Covers the async session initialization if the Drive tab was opened first.
+    window.ParkingDriveReady=maybeLoadDrive;
   }
   function validatedMedia(){
     if(cloudSelection && !sameDriveContext(cloudSelection,driveContext()))throw Error("録画と施設・カメラが一致しません。録画を再選択してください");
@@ -567,7 +664,7 @@
   $("publish").addEventListener("change", sync);
   $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));
   async function poll() {
-    try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); if(!cameraReady) await initCameras(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
+    try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); if(!cameraReady) await initCameras(); void window.ParkingDriveReady?.(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
     catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }
     finally { setTimeout(poll, 2000); }
   }
@@ -576,8 +673,10 @@
       token = (await api("session")).token;
       $("connection").textContent = "研究PC接続済み（ローカル専用）";
       $("controls").hidden = false;
+      drive("controls").hidden=false;
+      drive("connection").textContent="Google Driveの接続状態を確認してください。";
       window.ParkingLocalVision={async download(){const access=await refreshAdminAccess(); const r=await fetch("/api/vision/bundle",{headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(access||"")},cache:"no-store"});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||"ZIP作成失敗");}return r.blob();},async stop(){await closeDrivePlayback();return api("stop",{});}};
       await poll();
-    } catch (e) { $("connection").textContent = "接続できません：" + e.message; }
+    } catch (e) { $("connection").textContent = "接続できません：" + e.message;drive("connection").textContent="研究PCに接続できません："+e.message; }
   })();
 })();

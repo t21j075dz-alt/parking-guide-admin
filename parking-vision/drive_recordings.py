@@ -292,14 +292,25 @@ def handle(action, data, project, key, token, running):
         if action == "pick":
             if running():
                 raise ValueError("判定を停止してから動画を選択してください")
-            code = ("import tkinter as t; from tkinter import filedialog; "
+            multiple = data.get("multiple") is True
+            dialog = "askopenfilenames" if multiple else "askopenfilename"
+            code = ("import tkinter as t; from tkinter import filedialog; import json; "
                     "r=t.Tk(); r.withdraw(); r.attributes('-topmost',True); "
-                    "p=filedialog.askopenfilename(title='録画動画を選択',filetypes=[('動画','*.mp4 *.mov *.avi *.mkv *.webm')]); "
-                    "print(p); r.destroy()")
+                    f"p=filedialog.{dialog}(title='録画動画を選択',filetypes=[('動画','*.mp4 *.mov *.avi *.mkv *.webm')]); "
+                    + ("print(json.dumps(list(p),ensure_ascii=False)); " if multiple else "print(p); ")
+                    + "r.destroy()")
             result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
                                     encoding="utf-8", timeout=180, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
             if result.returncode:
                 raise ValueError("ファイル選択を開けません。絶対パスを直接入力してください")
+            if multiple:
+                try:
+                    paths=json.loads(result.stdout.strip())
+                except (TypeError,ValueError):
+                    raise ValueError("選択した動画を読み取れません") from None
+                if not isinstance(paths,list) or len(paths)>100 or any(not isinstance(p,str) for p in paths):
+                    raise ValueError("一度に選択できる録画は100本までです")
+                return {"paths":list(dict.fromkeys(str(video_path(p)) for p in paths))}
             return {"path": str(video_path(result.stdout.strip())) if result.stdout.strip() else ""}
         if action == "disconnect":
             (directory / "token.json").unlink(missing_ok=True)

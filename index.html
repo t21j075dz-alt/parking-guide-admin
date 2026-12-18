@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261218-drive-player"></script>
+<script defer src="./admin-vision-control.js?v=20261218-upload-tab"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -40,8 +40,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261218-drive-player">
-<script defer src="./admin-modes.js?v=20261218-drive-player"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261218-upload-tab">
+<script defer src="./admin-modes.js?v=20261218-upload-tab"></script>
 <script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
 <body data-admin-locked="true">
@@ -65,7 +65,7 @@
 </header>
 <p aria-live="polite" id="local-save-status" role="status"></p>
 
-<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">区画管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">空き状況</button><button type="button" data-admin-mode="experiment" aria-pressed="false">実験録画判定</button></div><button type="button" id="admin-transfer-open">PC移行</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
+<nav id="admin-mode-nav" aria-label="管理モード"><div class="admin-mode-tabs" role="group"><button type="button" data-admin-mode="map" aria-pressed="true">区画管理</button><button type="button" data-admin-mode="camera" aria-pressed="false">カメラ管理</button><button type="button" data-admin-mode="monitor" aria-pressed="false">空き状況</button><button type="button" data-admin-mode="upload" aria-pressed="false">動画アップロード</button><button type="button" data-admin-mode="experiment" aria-pressed="false">実験録画判定</button></div><button type="button" id="admin-transfer-open">PC移行</button><button type="button" id="admin-session-logout">ログアウト</button></nav>
 <section id="admin-mode-workspace" hidden><div class="admin-mode-heading"><h2 id="admin-mode-title"></h2></div><div id="admin-mode-content"></div></section>
 <main class="admin-layout">
 <!-- 左ペイン：編集対象施設の選択と、新しいオブジェクトの追加を行う。 -->
@@ -146,42 +146,7 @@
 </details>
 </div>
 <label data-vision-recording-only>研究PC内の画像・動画の絶対パス<input id="vision-media" type="text" autocomplete="off" placeholder="C:\parking\image.jpg"></label>
-<details id="drive-recordings-panel" data-vision-recording-only>
-<summary>録画データ（Google Drive）</summary>
-<p class="muted" id="drive-connection" role="status">初回はGoogleアカウントを連携してください。</p>
-<div id="drive-folder-box" class="drive-folder-box" hidden>
-  <strong id="drive-folder-name"></strong>
-  <a id="drive-folder-link" target="_blank" rel="noopener noreferrer" hidden>Google Driveの保存先を開く</a>
-  <p id="drive-folder-warning" class="muted" hidden>保存先の共有設定を確認してください。</p>
-</div>
-<details><summary>接続設定・使い方</summary>
-<p class="muted">同じ管理者ID・Googleアカウント・OAuthクライアントを各PCで使用します。認証すると録画専用フォルダを自動で用意します。認証JSONは研究PC内でのみ読み込み、元映像を一般公開しません。</p>
-<label>OAuth認証JSON<input id="drive-credentials" type="file" accept=".json,application/json"/></label>
-<div class="tool-list"><button type="button" id="drive-connect">Google Driveに接続</button><button type="button" id="drive-disconnect">このPCの接続を解除</button></div>
-<p class="muted">撮影許可・保管条件を確認した動画のみ登録してください。キャッシュは他のPCにはコピーされません。</p>
-</details>
-<label>登録する録画（上のファイルパスを使用）</label>
-<button type="button" id="drive-pick">PC内の動画を選択</button>
-<label>撮影日時（任意）<input type="datetime-local" id="drive-captured"/></label>
-<button type="button" id="drive-upload">Google Driveの録画保存先に登録</button>
-<label>登録済み録画<select id="drive-list"><option value="">未読み込み</option></select></label>
-<p class="muted" id="drive-meta"></p>
-<div class="drive-recording-actions">
-  <button type="button" id="drive-play" disabled>管理者アプリで再生</button>
-  <a id="drive-view-link" target="_blank" rel="noopener noreferrer" hidden>Google Driveで動画を開く</a>
-  <button type="button" id="drive-download">選択した録画をYOLO判定に使用</button>
-</div>
-<section id="drive-player-box" class="drive-player-box" hidden>
-  <div class="drive-player-heading"><strong id="drive-player-name"></strong><button type="button" id="drive-player-close">再生を閉じる</button></div>
-  <video id="drive-player" controls playsinline preload="metadata" aria-label="選択した録画の映像"></video>
-  <p id="drive-player-message" class="muted" role="status">再生・シークが可能です。動画は研究PC内に取得して再生します。</p>
-</section>
-<div class="tool-list"><button type="button" id="drive-refresh">一覧を更新</button><button type="button" id="drive-delete">選択した録画を削除</button></div>
-<p class="muted">録画一覧にはこの管理アプリから登録した動画が表示されます。Driveに直接追加したファイルは一覧へ自動登録されないため、登録ボタンをご利用ください。</p>
-<button type="button" id="drive-clear-cache">このPCのキャッシュを削除</button>
-<progress id="drive-progress" max="100" hidden></progress>
-<p class="muted" role="status" aria-live="polite" id="drive-message">録画用の入力設定を選択してから操作してください。</p>
-</details>
+
 <div class="vision-camera-settings">
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
@@ -201,6 +166,69 @@
 <img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">
 <details><summary>処理ログ</summary><pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre></details>
 </div></details>
+<details class="palette-section" id="drive-recordings-panel">
+<summary id="drive-panel-title">Google Drive 録画データ</summary>
+<p class="muted" id="drive-connection" role="status">研究PCとの接続を確認中</p>
+<div id="drive-controls" hidden>
+  <div class="drive-destination">
+    <div id="drive-folder-box" class="drive-folder-box" hidden>
+      <strong id="drive-folder-name"></strong>
+      <a id="drive-folder-link" target="_blank" rel="noopener noreferrer" hidden>Google Driveの保存先を開く</a>
+      <p id="drive-folder-warning" class="muted" hidden>保存先の共有設定を確認してください。</p>
+    </div>
+    <button type="button" id="drive-refresh">接続・一覧を更新</button>
+  </div>
+  <details class="drive-connect-settings"><summary>Google Drive接続設定</summary>
+    <p class="muted">認証すると録画専用フォルダを自動で用意します。認証JSONは研究PC内でのみ読み込みます。</p>
+    <label>OAuth認証JSON<input id="drive-credentials" type="file" accept=".json,application/json"/></label>
+    <div class="tool-list"><button type="button" id="drive-connect">Google Driveに接続</button><button type="button" id="drive-disconnect">このPCの接続を解除</button></div>
+    <p id="drive-connect-message" class="muted" role="status" aria-live="polite">未接続の場合は認証JSONを選択してください。</p>
+  </details>
+  <section id="drive-upload-section" class="drive-upload-section" data-drive-upload-only hidden>
+    <h3>アップロードする動画</h3>
+    <div class="drive-upload-fields">
+      <label>保存先施設<select id="drive-upload-target"><option value="home_video" selected>実験用駐車場（自宅・録画専用）</option><option value="nikko_video">道の駅日光（録画専用）</option></select></label>
+      <label>撮影日時（任意・選択した動画共通）<input type="datetime-local" id="drive-captured"/></label>
+    </div>
+    <p class="muted" id="drive-upload-camera"></p>
+    <div class="drive-file-picker">
+      <button type="button" id="drive-pick">PC内の動画を選択（複数可）</button>
+      <p class="muted">MP4、MOV、AVI、MKV、WebM</p>
+    </div>
+    <details><summary>絶対パスを手動で指定</summary>
+      <label>研究PC内の動画ファイル<input id="drive-upload-path" type="text" autocomplete="off" placeholder="C:\parking\recording.mp4"></label>
+      <button type="button" id="drive-add-path">選択リストに追加</button>
+    </details>
+    <div class="drive-queue-heading"><strong id="drive-queue-count">選択した動画：0本</strong><button type="button" id="drive-queue-clear">選択をクリア</button></div>
+    <ul id="drive-queue-list" class="drive-file-list" aria-label="アップロード待ちの動画"></ul>
+    <button type="button" id="drive-upload" class="drive-primary-action" disabled>Google Driveへアップロード</button>
+    <p class="muted">録画が終了した動画を選択してください。元映像は研究用の非公開保存先に登録します。</p>
+  </section>
+  <section id="drive-playback-section" class="drive-playback-section" data-drive-playback-only>
+    <label>登録済み録画<select id="drive-list"><option value="">未読み込み</option></select></label>
+    <p class="muted" id="drive-meta"></p>
+    <div class="drive-recording-actions">
+      <button type="button" id="drive-play" disabled>管理者アプリで再生</button>
+      <a id="drive-view-link" target="_blank" rel="noopener noreferrer" hidden>Google Driveで動画を開く</a>
+      <button type="button" id="drive-download">選択した録画をYOLO判定に使用</button>
+    </div>
+    <section id="drive-player-box" class="drive-player-box" hidden>
+      <div class="drive-player-heading"><strong id="drive-player-name"></strong><button type="button" id="drive-player-close">再生を閉じる</button></div>
+      <video id="drive-player" controls playsinline preload="metadata" aria-label="選択した録画の映像"></video>
+      <p id="drive-player-message" class="muted" role="status">再生・シークが可能です。動画は研究PC内に取得して再生します。</p>
+    </section>
+    <div class="tool-list"><button type="button" id="drive-delete">選択した録画を削除</button><button type="button" id="drive-clear-cache">このPCのキャッシュを削除</button></div>
+    <p class="muted">録画を追加するには「動画アップロード」タブを使用してください。</p>
+  </section>
+  <progress id="drive-progress" max="100" hidden></progress>
+  <p class="muted" role="status" aria-live="polite" id="drive-message">接続状態を確認してください。</p>
+  <section class="drive-upload-history" data-drive-upload-only hidden>
+    <div class="drive-queue-heading"><h3>最近登録した動画</h3><span id="drive-upload-history-count" class="muted"></span></div>
+    <ul id="drive-upload-history-list" class="drive-file-list" aria-label="最近登録した動画"></ul>
+    <p class="muted">再生・YOLO判定は「実験録画判定」タブから操作できます。</p>
+  </section>
+</div>
+</details>
 <!-- カメラ連携の状態。公開は明示的な管理者操作だけで変更する。 -->
 <details class="palette-section" id="live-monitor-panel">
 <summary>区画の状態と公開設定</summary>

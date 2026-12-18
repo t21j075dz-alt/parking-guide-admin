@@ -791,3 +791,27 @@ body[data-admin-mode="experiment"] .topbar :is(#undo-button,#redo-button,#save-b
 .drive-player-heading strong { overflow-wrap:anywhere; min-width:0; }
 .drive-player-box video { display:block; width:100%; height:auto; max-height:65vh; background:#141b25; border-radius:8px; }
 .drive-player-box p { margin:.2rem 0; }
+
+/* Upload-only workspace: the YOLO input, source and playback controls stay separate. */
+body[data-admin-mode="upload"] .topbar :is(#undo-button,#redo-button,#save-button) { display:none; }
+#admin-mode-content #drive-recordings-panel { grid-column:1/-1; min-width:0; }
+#drive-controls { display:grid; gap:1rem; }
+#drive-controls[hidden], [data-drive-upload-only][hidden], [data-drive-playback-only][hidden] { display:none !important; }
+.drive-destination { display:flex; align-items:center; flex-wrap:wrap; gap:.75rem; }
+.drive-destination .drive-folder-box { flex:1 1 18rem; min-width:0; margin:0; }
+.drive-upload-section,.drive-playback-section,.drive-upload-history { display:grid; gap:.7rem; min-width:0; }
+.drive-upload-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:.75rem; }
+.drive-upload-fields label { display:grid; gap:.35rem; }
+.drive-upload-section h3,.drive-upload-history h3 { margin:0; }
+.drive-upload-section p,.drive-upload-history p { margin:0; }
+.drive-file-picker { display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; padding:1rem; border:1px dashed #8793a380; border-radius:10px; }
+.drive-file-picker button { min-height:44px; }
+.drive-queue-heading { display:flex; align-items:center; justify-content:space-between; gap:.6rem; flex-wrap:wrap; }
+.drive-file-list { display:grid; gap:.4rem; margin:0; padding:0; list-style:none; max-height:300px; overflow:auto; }
+.drive-file-list li { border:1px solid #8793a340; border-radius:7px; padding:.55rem .75rem; overflow-wrap:anywhere; }
+.drive-file-list li:empty { display:none; }
+.drive-primary-action { background:#1457bd; border-color:#1457bd; color:#fff; font-weight:700; min-height:46px; }
+.drive-primary-action:disabled { opacity:.55; cursor:not-allowed; }
+#drive-progress { width:100%; height:12px; }
+#drive-progress[hidden] { display:none !important; }
+#drive-message { margin:0; min-height:1.4em; overflow-wrap:anywhere; }

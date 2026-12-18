@@ -1,4 +1,5 @@
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +19,23 @@ class DriveRecordingTests(unittest.TestCase):
             p.write_bytes(b"")
             with self.assertRaises(ValueError):
                 d.video_path(str(p))
+
+    def test_multiple_video_picker(self):
+        owner="bc8ec4f9-d530-4215-a74c-e08ba24f207c"
+        with tempfile.TemporaryDirectory() as folder, patch.object(d,"BASE",Path(folder)), \
+                patch.object(d,"Catalog",return_value=Mock(owner=owner)), patch.object(d.subprocess,"run") as run:
+            paths=[Path(folder)/"動画1.mp4",Path(folder)/"動画2.mov"]
+            for p in paths:
+                p.write_bytes(b"video")
+            run.return_value=Mock(returncode=0,stdout=json.dumps([str(p) for p in paths]+[str(paths[0])]))
+            result=d.handle("pick",{"multiple":True},"project","key","token",lambda:False)
+            self.assertEqual(result,{"paths":[str(p.resolve()) for p in paths]})
+            self.assertIn("askopenfilenames",run.call_args.args[0][-1])
+            run.return_value=Mock(returncode=0,stdout="[]")
+            self.assertEqual(d.handle("pick",{"multiple":True},"project","key","token",lambda:False),{"paths":[]})
+            run.return_value=Mock(returncode=0,stdout=json.dumps([str(paths[0])]*101))
+            with self.assertRaises(ValueError):
+                d.handle("pick",{"multiple":True},"project","key","token",lambda:False)
 
     def test_context_and_query_injection(self):
         self.assertEqual(d.valid_context({"facility_id":"home-test-001","camera_id":"camera-1"}),
