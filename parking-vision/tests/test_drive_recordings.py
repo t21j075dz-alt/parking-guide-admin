@@ -7,6 +7,46 @@ from unittest.mock import Mock, patch
 import drive_recordings as d
 
 class DriveRecordingTests(unittest.TestCase):
+    def test_google_error_mapping_and_no_secret_leak(self):
+        class FakeHttpError(Exception):
+            resp=Mock(status=403)
+            content=json.dumps({"error":{"message":"private access_token=SECRET", "errors":[
+                {"reason":"accessNotConfigured","message":"secret URL"}]}}).encode()
+        message=d.safe_drive_error(FakeHttpError("https://private?token=SECRET"),"API確認")
+        self.assertIn("HTTP 403 / accessNotConfigured",message)
+        self.assertIn("Google Drive APIを有効",message)
+        self.assertNotIn("SECRET",message)
+        self.assertNotIn("https://",message)
+        refresh=Exception("invalid_grant: bad request",{"error":"invalid_grant","error_description":"secret"})
+        self.assertIn("invalid_grant",d.safe_drive_error(refresh,"認証更新"))
+        self.assertNotIn("secret",d.safe_drive_error(refresh,"認証更新"))
+        self.assertNotIn("SECRET",d.safe_drive_error(RuntimeError("SECRET"),"操作"))
+
+    def test_successful_oauth_saved_even_when_drive_api_disabled(self):
+        config={"installed":{"auth_uri":"https://accounts.google.com/o/oauth2/auth",
+                           "token_uri":"https://oauth2.googleapis.com/token",
+                           "client_id":"test.apps.googleusercontent.com"}}
+        class Disabled(Exception):
+            resp=Mock(status=403)
+            content=b'{"error":{"errors":[{"reason":"accessNotConfigured"}]}}'
+        creds=Mock(valid=True,granted_scopes=d.SCOPES)
+        creds.to_json.return_value='{"fake":"local-test-token"}'
+        Creds,Request,Flow,build=Mock(),Mock(),Mock(),Mock()
+        Flow.from_client_config.return_value.run_local_server.return_value=creds
+        Creds.from_authorized_user_file.return_value=creds
+        execute=build.return_value.about.return_value.get.return_value.execute
+        execute.side_effect=Disabled()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(d,"libraries",return_value=(Creds,Request,Flow,build,Mock(),Mock())):
+            directory=Path(tmp)
+            with self.assertRaisesRegex(ValueError,"accessNotConfigured"):
+                d.connect(directory,config)
+            self.assertEqual((directory/"token.json").read_text(),creds.to_json())
+            execute.side_effect=None
+            execute.return_value={"user":{"permissionId":"account"}}
+            _,about=d.connect(directory)
+            self.assertEqual(about["user"]["permissionId"],"account")
+            Flow.from_client_config.assert_called_once()
+
     def test_video_path_and_digest(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder)/"動画.mp4"

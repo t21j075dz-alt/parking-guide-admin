@@ -23,6 +23,92 @@ MUTEX = threading.Lock()
 STATUS = {}
 TABLE = "parking_drive_recordings"
 
+
+# Only display allowlisted reasons, numerical HTTP status and fixed recovery
+# instructions. Google exceptions may contain tokens, email addresses or URLs.
+DRIVE_REASONS = {
+    "accessNotConfigured": "Google CloudでGoogle Drive APIを有効にしてください。",
+    "SERVICE_DISABLED": "Google CloudでGoogle Drive APIを有効にしてください。",
+    "authError": "Google認証が無効です。接続設定から再認証してください。",
+    "UNAUTHENTICATED": "Google認証が無効です。接続設定から再認証してください。",
+    "invalid_grant": "Google認証の期限切れ・取消などが考えられます。再接続してください。",
+    "invalid_client": "Google Cloudのデスクトップ用OAuthクライアントと認証JSONを確認してください。",
+    "access_denied": "Google認証が拒否されました。テストユーザーと承認内容を確認してください。",
+    "insufficientPermissions": "Driveのアクセス権限が不足しています。再接続してDriveの権限を許可してください。",
+    "ACCESS_TOKEN_SCOPE_INSUFFICIENT": "Driveのアクセス権限が不足しています。再接続してDriveの権限を許可してください。",
+    "insufficientFilePermissions": "保存先への書き込み権限がありません。Driveの保存先を確認してください。",
+    "storageQuotaExceeded": "Google Driveの保存容量が不足しています。",
+    "rateLimitExceeded": "Google Driveの利用制限に達しました。時間をおいて再試行してください。",
+    "userRateLimitExceeded": "Google Driveの利用制限に達しました。時間をおいて再試行してください。",
+    "dailyLimitExceeded": "Google Driveの利用制限に達しました。時間をおいて再試行してください。",
+    "notFound": "Google Driveの対象ファイル・フォルダが見つかりません。",
+    "badRequest": "Google Drive APIへのリクエストが不正です。アプリを更新してください。",
+    "invalid": "Google Drive APIへのリクエストが不正です。アプリを更新してください。",
+}
+
+def safe_drive_error(exc, stage):
+    status = getattr(getattr(exc, "resp", None), "status", None)
+    status = status if isinstance(status, int) and 100 <= status <= 599 else None
+    candidates = []
+    # HttpError.content and OAuth error response objects are untrusted.
+    # Never return any provider messages or unknown reason values.
+    sources = [getattr(exc, "content", None), *getattr(exc, "args", ())]
+    for source in sources:
+        if isinstance(source, (bytes, str)):
+            if source in DRIVE_REASONS:
+                candidates.append(source)
+            try:
+                source = json.loads(source)
+            except (TypeError, ValueError):
+                continue
+        if not isinstance(source, dict):
+            continue
+        detail = source.get("error", source)
+        if isinstance(detail, str):
+            candidates.append(detail)
+            continue
+        if not isinstance(detail, dict):
+            continue
+        for key in ("reason", "status"):
+            candidates.append(detail.get(key))
+        for key in ("errors", "details"):
+            entries = detail.get(key, [])
+            if isinstance(entries, list):
+                candidates.extend(item.get("reason") for item in entries if isinstance(item, dict))
+    candidates.append(getattr(exc, "error", None))
+    reason = next((r for r in candidates if isinstance(r, str) and r in DRIVE_REASONS), None)
+    if reason:
+        hint = DRIVE_REASONS[reason]
+    elif status == 401:
+        hint = "Google認証をやり直してください。"
+    elif status == 403:
+        hint = "Google Drive APIの有効化、アカウントの権限、空き容量を確認してください。"
+    elif status == 429 or (status is not None and status >= 500):
+        hint = "時間をおいて再試行してください。"
+    elif status == 400:
+        hint = "アプリを更新して再試行してください。"
+    elif isinstance(exc, TimeoutError) or type(exc).__name__ in ("ConnectTimeout", "ReadTimeout", "TransportError", "ServerNotFoundError", "ConnectionError"):
+        hint = "ネットワーク接続を確認し、再試行してください。"
+    elif isinstance(exc, OSError):
+        hint = "研究PCのファイル・保存先・通信設定を確認してください。"
+    else:
+        hint = "接続設定とアプリのバージョンを確認してください。"
+    exception_codes = {
+        "RefreshError", "AccessDeniedError", "InvalidGrantError", "InvalidClientError",
+        "TransportError", "TimeoutError", "ValueError", "InvalidScopeError", "Warning",
+        "FileNotFoundError", "PermissionError", "OSError", "TypeError", "KeyError",
+    }
+    code = " / ".join(part for part in (f"HTTP {status}" if status else None,
+        reason or (type(exc).__name__ if type(exc).__name__ in exception_codes else None)) if part)
+    return f"{stage}に失敗しました" + (f"（{code}）" if code else "") + "。" + hint
+
+@contextmanager
+def drive_stage(stage):
+    try:
+        yield
+    except Exception as exc:
+        raise ValueError(safe_drive_error(exc, stage)) from None
+
 def set_status(owner, message, percent=None):
     STATUS[owner] = {"message": message, "percent": percent}
 
@@ -105,22 +191,30 @@ def connect(directory, config=None):
                 or installed.get("token_uri") != "https://oauth2.googleapis.com/token"
                 or not str(installed.get("client_id", "")).endswith(".apps.googleusercontent.com")):
             raise ValueError("Google Cloudで発行したデスクトップアプリ用JSONを選択してください")
-        flow = Flow.from_client_config(config, SCOPES, autogenerate_code_verifier=True)
-        creds = flow.run_local_server(host="127.0.0.1", port=0, timeout_seconds=180, prompt="consent")
+        with drive_stage("GoogleのOAuth認証"):
+            flow = Flow.from_client_config(config, SCOPES, autogenerate_code_verifier=True)
+            creds = flow.run_local_server(host="127.0.0.1", port=0, timeout_seconds=180, prompt="consent")
     else:
         if not token.exists():
             raise ValueError("先にGoogle Driveに接続してください")
-        creds = Credentials.from_authorized_user_file(str(token), SCOPES)
-        if not creds.valid and creds.refresh_token:
-            creds.refresh(Request())
-        if not creds.valid:
-            raise ValueError("Google認証の期限が切れました。JSONを選び直して接続してください")
-    service = build("drive", "v3", credentials=creds, cache_discovery=False)
-    about = service.about().get(fields="user(permissionId,emailAddress),storageQuota(limit,usage)").execute(num_retries=2)
+        with drive_stage("保存済みGoogle認証の読み込み・更新"):
+            creds = Credentials.from_authorized_user_file(str(token), SCOPES)
+            if not creds.valid and creds.refresh_token:
+                creds.refresh(Request())
+    if not creds.valid:
+        raise ValueError("Google認証が無効です。JSONを選び直して接続してください")
+    granted = getattr(creds, "granted_scopes", None)
+    if granted is not None and not set(SCOPES).issubset(granted):
+        raise ValueError("Google Driveの権限が許可されていません。再接続してDriveの権限を許可してください")
+    with drive_stage("Google認証情報の研究PCへの保存"):
+        serialized = creds.to_json()
+        if not token.exists() or token.read_text(encoding="utf-8") != serialized:
+            write_token(token, serialized)
+    with drive_stage("Google Drive APIの初期化・アカウント確認"):
+        service = build("drive", "v3", credentials=creds, cache_discovery=False)
+        about = service.about().get(fields="user(permissionId,emailAddress),storageQuota(limit,usage)").execute(num_retries=2)
     if not about.get("user", {}).get("permissionId"):
         raise ValueError("Googleアカウントを確認できません")
-    if config is not None or not token.exists() or token.read_text(encoding="utf-8") != creds.to_json():
-        write_token(token, creds.to_json())
     return service, about
 
 def list_drive(service, query):
@@ -154,9 +248,11 @@ def drive_link(file_id, is_folder=False):
             "https://drive.google.com/file/d/") + file_id + ("" if is_folder else "/view")
 
 def storage_info(service, owner):
-    folder_id = folder(service, owner)
-    meta = service.files().get(fileId=folder_id,
-        fields="id,name,mimeType,trashed,appProperties,shared,permissions(type,role)").execute(num_retries=2)
+    with drive_stage("Google Drive録画保存フォルダの検索・作成"):
+        folder_id = folder(service, owner)
+    with drive_stage("Google Drive録画保存フォルダの情報確認"):
+        meta = service.files().get(fileId=folder_id,
+            fields="id,name,mimeType,trashed,appProperties,shared,permissions(type,role)").execute(num_retries=2)
     if (meta.get("trashed") or meta.get("mimeType")!="application/vnd.google-apps.folder"
             or meta.get("appProperties",{}).get("parkingOwner")!=owner):
         raise ValueError("録画保存フォルダを確認できません")

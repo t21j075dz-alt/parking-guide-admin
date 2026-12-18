@@ -298,6 +298,7 @@
   let driveFolder=null, drivePlaybackId="", drivePlaybackGeneration=0, driveDisplayedContext="";
   let driveQueue=[], driveProgressPrefix="", driveConnectionAction=false;
   let driveAutoLoaded=false, driveAuthRevision=0, driveActionRevision=0;
+  let driveConnectionError="",driveCatalogReady=false,driveStatusChecked=false;
   const isUploadMode=()=>document.body.dataset.adminMode==="upload";
   const driveModeVisible=()=>["upload","experiment"].includes(document.body.dataset.adminMode);
   const isRecording = profile => ["home_video","nikko_video"].includes(profile);
@@ -335,7 +336,15 @@
       driveDisplayedContext=ctxKey;
       void closeDrivePlayback();showDriveRows();
     }
-    drive("upload").disabled=disabled||!isUploadMode()||!driveFolder||driveFolder.shared||!ctxKey||driveQueue.length===0;
+    drive("upload").disabled=disabled||!isUploadMode()||!driveFolder||driveFolder.shared||!driveCatalogReady||!ctxKey||driveQueue.length===0;
+    const block=drive("upload-blocked");
+    let blocked="";
+    if(driveConnectionError)blocked=driveConnectionError+" 上の「接続・一覧を更新」から再試行できます。";
+    else if(driveFolder?.shared)blocked="保存先が共有されています。共有設定を確認してください。";
+    else if(!driveFolder&&driveStatusChecked)blocked="Google Driveに接続されていません。上の接続設定から認証してください。";
+    else if(!driveFolder||!driveCatalogReady)blocked="Google Driveの接続・録画一覧を確認してください。";
+    block.textContent=blocked;block.hidden=!blocked;
+
     drive("queue-clear").disabled=disabled||driveQueue.length===0;
     drive("add-path").disabled=disabled||!drive("upload-path").value.trim();
     try{drive("upload-camera").textContent="保存先カメラID："+driveContext().camera_id;}
@@ -417,6 +426,9 @@
     const q=data.quota||{};
     const gb=n=>(Number(n)/1e9).toFixed(1)+" GB";
     driveFolder=data.connected ? data.folder||null : null;
+    driveStatusChecked=true;driveCatalogReady=false;driveConnectionError="";
+    drive("connection-error").hidden=true;drive("connection-error").textContent="";
+    if(!data.connected)drive("connect-settings").open=true;
     if(data.connected)drive("connect-message").textContent="Google Driveに接続済みです。";
     else if(!driveConnectionAction)drive("connect-message").textContent="未接続の場合は認証JSONを選択してください。";
     drive("folder-box").hidden=!driveFolder;
@@ -426,14 +438,25 @@
     drive("folder-warning").textContent="保存先は共有されています。研究動画の誤公開を防ぐため、共有設定を確認してから登録してください。";
     drive("connection").textContent=data.connected?"接続済み："+(data.email||"Googleアカウント")+(q.usage?" / 使用 "+gb(q.usage)+(q.limit?" / "+gb(q.limit):""):""):"未接続";
   }
+  function showDriveError(error,keepFolder=false){
+    if(!keepFolder)showConnection({connected:false});
+    driveCatalogReady=false;
+    driveConnectionError=error.message||"Google Driveの状態を確認できません";
+    const node=drive("connection-error");
+    node.textContent=driveConnectionError;node.hidden=false;
+    drive("connection").textContent=keepFolder?"Google Drive接続済み／録画一覧の取得失敗":"Google Drive接続確認エラー";
+    drive("connect-message").textContent=driveConnectionError;
+  }
   async function reloadDrive(){
     let status;
     try{status=await driveCall("status");}
-    catch(e){driveRows=[];showConnection({connected:false});showDriveRows();await closeDrivePlayback();throw e;}
+    catch(e){driveRows=[];showDriveError(e);showDriveRows();await closeDrivePlayback();throw e;}
     showConnection(status);
     try{driveRows=status.connected?(await driveCall("list")).rows:[];}
-    catch(e){driveRows=[];showDriveRows();await closeDrivePlayback();throw Error("Driveは接続済みですが録画一覧の取得に失敗しました："+e.message);}
+    catch(e){driveRows=[];showDriveError(e,true);showDriveRows();await closeDrivePlayback();throw Error("Driveは接続済みですが録画一覧の取得に失敗しました："+e.message);}
+    driveCatalogReady=status.connected===true;
     showDriveRows();
+    return status;
   }
   async function driveAct(fn,connectionAction=false){
     if(driveBusy||running||busy||!token||document.body.dataset.adminLocked==="true")return;
@@ -469,7 +492,8 @@
       if(!file||file.size>50000)throw Error("デスクトップ用のOAuth認証JSONを選択してください");
       let credentials;
       try{credentials=JSON.parse(await file.text());}catch(_){throw Error("認証JSONを読み込めません");}
-      showConnection(await driveCall("connect",{credentials}));
+      try{showConnection(await driveCall("connect",{credentials}));}
+      catch(e){driveRows=[];showDriveError(e);showDriveRows();throw e;}
       drive("credentials").value="";
       await reloadDrive();return "Google Driveに接続しました";
     },true));
@@ -478,7 +502,7 @@
       if(cloudSelection){$("media").value="";cloudSelection=null;}
       return "このPCの接続を解除しました（クラウドの録画は保持）";
     }));
-    drive("refresh").addEventListener("click",()=>driveAct(async()=>{await reloadDrive();return "一覧を更新しました";}));
+    drive("refresh").addEventListener("click",()=>driveAct(async()=>{const result=await reloadDrive();return result.connected?"一覧を更新しました":"未接続です。Google Drive接続設定から認証してください。";}));
     drive("pick").addEventListener("click",()=>driveAct(async()=>{
       if(!isUploadMode())throw Error("動画アップロードタブを開いてください");
       driveContext();const r=await driveCall("pick",{multiple:true});
@@ -499,7 +523,7 @@
     });
     drive("upload").addEventListener("click",()=>driveAct(async()=>{
       if(!isUploadMode())throw Error("動画アップロードタブを開いてください");
-      if(!driveFolder||driveFolder.shared)throw Error("非公開のGoogle Drive保存先を確認してください");
+      if(!driveFolder||driveFolder.shared||!driveCatalogReady)throw Error("非公開のGoogle Drive保存先と録画一覧を確認してください");
       const ctx=driveContext(),value=drive("captured").value,files=[...driveQueue];
       if(!files.length)throw Error("アップロードする動画を選択してください");
       const target=drive("upload-target").value==="home_video"?"自宅・録画専用":"道の駅日光・録画専用";
@@ -579,7 +603,7 @@
       if(!driveModeVisible()||!drive("recordings-panel").open||!state.remoteAccessToken||
          document.body.dataset.adminLocked==="true"||!token||driveBusy||running||busy||driveAutoLoaded)return;
       driveAutoLoaded=true;
-      return driveAct(async()=>{await reloadDrive();return isUploadMode()?"アップロードする動画を選択してください":"録画一覧を確認できます";});
+      return driveAct(async()=>{const status=await reloadDrive();return !status.connected?"未接続です。Google Drive接続設定から認証してください。":isUploadMode()?"アップロードする動画を選択してください":"録画一覧を確認できます";});
     }
     function driveModeChanged(){
       driveAutoLoaded=false;

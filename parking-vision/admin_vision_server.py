@@ -382,7 +382,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("リクエスト形式が不正です")
             action = urlsplit(self.path).path
             if action.startswith("/api/vision/drive/"):
-                from drive_recordings import handle
+                from drive_recordings import handle, safe_drive_error
                 key = re.search(r'publishableKey:\s*"([^"]+)"', (ROOT/"sync-config.js").read_text(encoding="utf-8"))
                 if not key:
                     raise ValueError("クラウド接続設定が見つかりません")
@@ -403,9 +403,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(result)
                 except ValueError as exc:
                     return self.json({"error":str(exc)},400)
-                except Exception:
-                    # Google/OAuth errors can contain sensitive URLs or credential details.
-                    return self.json({"error":"Google Driveの操作に失敗しました。接続・空き容量・認証期限を確認して再試行してください。"},400)
+                except Exception as exc:
+                    stages = {"status":"Google Drive接続確認", "connect":"Google Drive接続",
+                              "list":"録画一覧取得", "upload":"録画アップロード",
+                              "download":"録画ダウンロード", "playback":"録画再生準備",
+                              "pick":"録画ファイル選択", "delete":"録画削除", "clear-cache":"キャッシュ削除"}
+                    return self.json({"error":safe_drive_error(exc, stages.get(operation, "Google Drive操作"))},400)
             with LOCK:
                 if action == "/api/vision/cameras/scan":
                     if running():

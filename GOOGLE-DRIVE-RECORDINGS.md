@@ -26,3 +26,9 @@
 Googleアカウントの実際のOAuth認証と研究用PCの動画転送・OpenCVデコードは各PCで実測する。最初は顔やナンバー等が写らない小さいテスト動画で2台間の登録・取得・判定を確認する。テスト後にゴミ箱へ移す。
 Google公式: https://developers.google.com/workspace/drive/api/quickstart/python
 転送: https://developers.google.com/workspace/drive/api/guides/manage-uploads / https://developers.google.com/workspace/drive/api/guides/manage-downloads
+
+## 接続エラー・アップロードボタンが無効の場合
+- 「接続・一覧を更新」を押す。エラーは接続欄とアップロードボタンの下に表示する。動画の選択そのものはGoogle Drive接続とは独立しており、選択できても接続成功とは限らない。
+- `accessNotConfigured` / `SERVICE_DISABLED` は認証JSONを作ったGoogle CloudプロジェクトのGoogle Drive APIを有効にする。Google認証画面で成功が表示されても、APIの有効化は別途必要。アプリの更新後は、認証が完了して有効なトークンがローカルに保存済みならAPI有効化後に「接続・一覧を更新」で再試行できる。
+- `invalid_grant` やHTTP 401の場合はGoogle Drive接続設定からデスクトップ用OAuth認証JSONで再接続する。画面のエラーコードは共有できるが、認証JSONやトークンそのものは共有しない。
+- Supabaseの録画一覧エラーではアップロードを開始せず、管理者権限・通信・録画テーブルを確認する。接続を更新しても選択済み動画は保持する。

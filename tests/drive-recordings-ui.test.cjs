@@ -34,7 +34,7 @@ class Element {
   get("vision-camera-backend").options=["dshow","msmf","auto"].map(value=>({value}));
   const body={dataset:{adminLocked:"false",adminMode:"experiment"}};
   const requests=[],observers=[];
-  let failSecond=true;
+  let failSecond=true, failStatus=false, failList=false;
   const row={id:"a-record",facility_id:"home-test-001",camera_id:"home-video-camera-01",
     file_name:"研究動画.mp4",file_size:100,view_url:"https://drive.google.com/file/d/abc/view"};
   const folder={id:"folder1",name:"Parking Research - 録画データ",url:"https://drive.google.com/drive/folders/folder1",shared:false};
@@ -56,6 +56,8 @@ class Element {
     fetch:async(url,opts)=>{
       const action=url.replace("/api/vision/","");
       requests.push([action,opts.body?JSON.parse(opts.body):null]);
+      if(action==="drive/status"&&failStatus)return {ok:false,json:async()=>({error:"HTTP 403 / accessNotConfigured"})};
+      if(action==="drive/list"&&failList)return {ok:false,json:async()=>({error:"Supabase list failed"})};
       if(action==="drive/upload"){
         const payload=JSON.parse(opts.body);
         if(failSecond&&payload.path.endsWith("second.mp4"))return {ok:false,json:async()=>({error:"mock transfer failure"})};
@@ -103,6 +105,22 @@ class Element {
   assert.deepEqual(requests.find(r=>r[0]==="drive/pick")[1],{multiple:true});
   assert.equal(get("drive-queue-count").textContent,"選択した動画：2本");
   assert.equal(get("drive-queue-list").options[0].textContent,"first.mp4");
+  assert.equal(get("drive-upload").disabled,false);
+  failStatus=true;
+  await get("drive-refresh").emit("click");
+  assert.equal(get("drive-connection-error").hidden,false);
+  assert.match(get("drive-upload-blocked").textContent,/accessNotConfigured/);
+  assert.equal(get("drive-upload").disabled,true);
+  assert.equal(get("drive-queue-count").textContent,"選択した動画：2本");
+  await get("drive-pick").emit("click");
+  assert.match(get("drive-connection-error").textContent,/accessNotConfigured/);
+  failStatus=false;failList=true;
+  await get("drive-refresh").emit("click");
+  assert.equal(get("drive-upload").disabled,true);
+  assert.match(get("drive-upload-blocked").textContent,/Supabase list failed/);
+  failList=false;
+  await get("drive-refresh").emit("click");
+  assert.equal(get("drive-connection-error").hidden,true);
   assert.equal(get("drive-upload").disabled,false);
   await get("drive-upload").emit("click");
   let uploads=requests.filter(r=>r[0]==="drive/upload");

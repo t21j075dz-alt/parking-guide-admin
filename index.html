@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261218-upload-tab"></script>
+<script defer src="./admin-vision-control.js?v=20261218-drive-recovery"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -40,8 +40,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261218-upload-tab">
-<script defer src="./admin-modes.js?v=20261218-upload-tab"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261218-drive-recovery">
+<script defer src="./admin-modes.js?v=20261218-drive-recovery"></script>
 <script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
 <body data-admin-locked="true">
@@ -169,6 +169,7 @@
 <details class="palette-section" id="drive-recordings-panel">
 <summary id="drive-panel-title">Google Drive 録画データ</summary>
 <p class="muted" id="drive-connection" role="status">研究PCとの接続を確認中</p>
+<p id="drive-connection-error" class="drive-error" role="alert" hidden></p>
 <div id="drive-controls" hidden>
   <div class="drive-destination">
     <div id="drive-folder-box" class="drive-folder-box" hidden>
@@ -178,7 +179,7 @@
     </div>
     <button type="button" id="drive-refresh">接続・一覧を更新</button>
   </div>
-  <details class="drive-connect-settings"><summary>Google Drive接続設定</summary>
+  <details class="drive-connect-settings" id="drive-connect-settings"><summary>Google Drive接続設定</summary>
     <p class="muted">認証すると録画専用フォルダを自動で用意します。認証JSONは研究PC内でのみ読み込みます。</p>
     <label>OAuth認証JSON<input id="drive-credentials" type="file" accept=".json,application/json"/></label>
     <div class="tool-list"><button type="button" id="drive-connect">Google Driveに接続</button><button type="button" id="drive-disconnect">このPCの接続を解除</button></div>
@@ -202,6 +203,7 @@
     <div class="drive-queue-heading"><strong id="drive-queue-count">選択した動画：0本</strong><button type="button" id="drive-queue-clear">選択をクリア</button></div>
     <ul id="drive-queue-list" class="drive-file-list" aria-label="アップロード待ちの動画"></ul>
     <button type="button" id="drive-upload" class="drive-primary-action" disabled>Google Driveへアップロード</button>
+    <p id="drive-upload-blocked" class="drive-error" role="status" hidden></p>
     <p class="muted">録画が終了した動画を選択してください。元映像は研究用の非公開保存先に登録します。</p>
   </section>
   <section id="drive-playback-section" class="drive-playback-section" data-drive-playback-only>
