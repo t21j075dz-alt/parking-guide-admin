@@ -630,7 +630,7 @@
       if(!tryAutomaticAlignment())throw new Error(automaticError);
       syncZones();draw();persistDraft();
       notify(currentFacility==="nikko-test-001"
-        ? "映像に完全に映る"+projected.space_uids.length+"区画を投影しました。画角外・極小の"+projected.excluded_space_uids.length+"区画は判定対象外です。全区画の位置を確認してください。"
+        ? "映像に完全に映る"+projected.space_uids.length+"区画を投影しました。画角外・形状不正の"+projected.excluded_space_uids.length+"区画は判定対象外です。全区画の位置を確認してください。"
         : "全区画を自動配置しました。画像上の緑色の枠を確認し、正しい場合だけJSONを書き出してください。");
     }catch(error){
       automatic=null;

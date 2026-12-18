@@ -23,7 +23,7 @@ UID_PATTERN = re.compile(r"space_[A-Za-z0-9_-]{1,40}\Z")
 CONFIG_NAME = "config_nikko_video_demo.json"
 SAFE_KEYS = (
     "supabase_url", "publishable_key", "vehicle_model", "obstacle_model",
-    "confidence", "tracking_confidence", "tracker_file", "image_size",
+    "confidence", "tracking_confidence", "tracker_file", "image_size", "small_object_mode",
     "park_seconds", "occupied_hold_seconds", "blocked_confirm_seconds",
     "reid_window_seconds", "night_vision_mode", "yolo_recording_fps",
     "recording_segment_seconds", "camera_preview_max_width",

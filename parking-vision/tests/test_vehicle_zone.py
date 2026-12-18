@@ -3,6 +3,7 @@ import unittest
 
 from monitor import VehicleTracker, classify_spaces, inside
 from vehicle_zone import annotate_vehicle_zones, locate_vehicle_zone
+from recorded_parking_states import bottom_footprint_candidate, RecordedParkingStateMachine
 
 
 class CameraZoneTests(unittest.TestCase):
@@ -29,6 +30,32 @@ class CameraZoneTests(unittest.TestCase):
         uid, touched, basis = locate_vehicle_zone({**det, "image_size": (400, 200)}, self.zones, inside)
         self.assertIsNone(uid)
         self.assertGreaterEqual(len(touched), 2)
+
+    def test_distant_sub_ten_pixel_box_can_be_confirmed_but_not_instantly(self):
+        zones={"s":[[.5,.3],[.505,.3],[.505,.31],[.5,.31]]}
+        # 8×7px box in the source image, below the former 10px cutoff.
+        det={"bbox":[960,324,968,331],"image_size":(1920,1080),"confidence":.9,"track_id":1}
+        uid,touched,_=bottom_footprint_candidate(det,zones,inside)
+        self.assertEqual(uid,"s")
+        self.assertIn("s",touched)
+        machine=RecordedParkingStateMachine(["s"],initially_confirmed_empty_uids=[])
+        for t in range(6):
+            statuses,_=machine.update([dict(det)],zones,inside,t)
+            self.assertEqual(statuses["s"],"occupied" if t==5 else "unknown")
+        # Actual moving track leaving the distant area, not simple ID loss.
+        statuses,_=machine.update([dict(det,bbox=[976,324,984,331])],zones,inside,6)
+        self.assertEqual(statuses["s"],"occupied")
+        statuses,phases=machine.update([dict(det,bbox=[990,324,998,331])],zones,inside,8)
+        self.assertEqual(phases["s"],"available")
+
+    def test_sub_three_pixel_and_weak_car_cannot_confirm_or_show_empty(self):
+        zones={"s":[[.5,.3],[.51,.3],[.51,.32],[.5,.32]]}
+        for bbox,confidence in (([963,328,965,330],.9),([960,324,968,331],.22)):
+            machine=RecordedParkingStateMachine(["s"],initially_confirmed_empty_uids=["s"])
+            det={"bbox":bbox,"image_size":(1920,1080),"confidence":confidence,"track_id":1}
+            for t in range(8):
+                statuses,_=machine.update([dict(det)],zones,inside,t)
+                self.assertEqual(statuses["s"],"unknown")
 
     def test_tracker_can_park_using_estimated_zone_not_wheel(self):
         tracker = VehicleTracker("home-test-001", "cam1", park_seconds=5)

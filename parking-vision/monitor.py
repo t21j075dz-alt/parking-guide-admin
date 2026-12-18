@@ -39,7 +39,7 @@ from vehicle_zone import annotate_vehicle_zones, is_monitored_vehicle
 from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
-from zone_geometry import normalize_corners, audit_zones
+from zone_geometry import normalize_corners, audit_zones, small_zone_ids, detail_inference_plan
 from detection_area import validate_area, validate_coverage, mask_frame, filter_detections, display_area
 from zone_labels import fitted_label, short_label
 from tracker_selection import select_tracker
@@ -125,8 +125,13 @@ def load_config(path: str) -> dict:
             if ordered != polygon:
                 print(f"【区画座標の補正】{uid} の4点を正しい周回順に整えました（元ファイルは維持）")
             zones[uid] = ordered
+    small = small_zone_ids(zones)
+    if small:
+        print(f"【小区画】{len(small)}区画を登録済みとして扱います（小ささだけでは除外しません）")
     for warning in audit_zones(zones):
         print(f"【区画の位置に注意】{warning}")
+    if content.get("small_object_mode", "auto") not in ("auto", "off"):
+        raise ValueError("small_object_mode は auto / off のいずれかです")
     for name in ("entry_zone", "exit_zone", "safety_monitor_zone"):
         if content.get(name) and not valid_polygon(content[name]):
             raise ValueError(f"{name} の範囲が正しくありません")
@@ -527,7 +532,7 @@ class SupabaseWriter:
         )
 
 
-def detector_boxes(result, width: int, height: int, allowed: set[str]) -> list[dict]:
+def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0, 0)) -> list[dict]:
     output = []
     if not result or result.boxes is None:
         return output
@@ -542,7 +547,11 @@ def detector_boxes(result, width: int, height: int, allowed: set[str]) -> list[d
         name = CLASS_ALIASES.get(raw_name, raw_name)
         if name not in allowed:
             continue
-        x1, y1, x2, y2 = bbox
+        # Ultralytics returns coordinates relative to its input image.
+        # Restore crop-origin pixels before any full-frame geometry / tracking.
+        dx,dy = offset
+        x1,y1,x2,y2 = bbox[0]+dx,bbox[1]+dy,bbox[2]+dx,bbox[3]+dy
+        bbox = [x1,y1,x2,y2]
         # 下辺中央を車両が地面に接している位置の近似として用いる。
         point = (min(1., max(0., (x1 + x2) / (2 * width))),
                  min(1., max(0., y2 / height)))
@@ -657,26 +666,33 @@ def classify_spaces(vehicles: list[dict], blockers: list[dict], zones: dict,
 def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
                 tracker_file: str = DEFAULT_TRACKER, image_size: int = 960,
                 occupancy_confidence: float = 0.35,
-                night_vision_mode: str = "auto", detection_area=None):
+                night_vision_mode: str = "auto", detection_area=None, detail_plan=None):
     """モデルが使えるか確認し、車体底面判定で追跡する。"""
     height, width = frame.shape[:2]
     model_frame, _, _ = inference_frame(frame, mode=night_vision_mode)
     model_frame = mask_frame(model_frame,detection_area)
+    offset = (0, 0)
+    if detail_plan is not None:
+        (x1,y1,x2,y2), image_size = detail_plan
+        if (x1,y1,x2,y2) != (0,0,width,height):
+            # One tracked view, not multiple independently tracked tiles.
+            model_frame = model_frame[y1:y2,x1:x2].copy()
+            offset = (x1,y1)
     results = vehicle_model.track(
         model_frame, persist=True, tracker=tracker_file, conf=confidence,
         imgsz=image_size, verbose=False,
     )
-    vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES)
+    vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES, offset)
     # Only the bottom of the vehicle detection box decides stall location.
     # Untrained Hough wheel-circle estimates are not executed.
     # 追跡器には低確信度の検出も渡すが、占有判定には最低限の信頼を求める。
     # 信頼度だけで車両候補を除外せず、明示した判定範囲の外だけ除外する。
-    blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES)
+    blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES, offset)
                 if d["confidence"] >= occupancy_confidence]
     if obstacle_model:
         results_extra = obstacle_model.predict(model_frame, conf=confidence, verbose=False)
         # Pedestrians come from a tracking model, never an untracked second detection.
-        blockers.extend(detector_boxes(results_extra[0], width, height, BLOCKING_NAMES - {"person"}))
+        blockers.extend(detector_boxes(results_extra[0], width, height, BLOCKING_NAMES - {"person"}, offset))
     vehicles = filter_detections(vehicles,detection_area)
     blockers = filter_detections(blockers,detection_area)
     mark_vehicle_overlap(blockers, vehicles)
@@ -869,6 +885,7 @@ def main():
             except OSError: return True
         return False
     last_preview = 0.0
+    last_detail_plan = None
     last_readback = -1e9
     last_public_check = -1e9
     from guidance_publish import public_status, set_live_visibility, write_guidance_state
@@ -1191,6 +1208,17 @@ def main():
                         snapshots.publish(frame)
                 except (error.URLError, error.HTTPError, OSError, ValueError, KeyError) as exc:
                     print(f"カメラ写真の共有に失敗: {type(exc).__name__}")
+            # Small stalls benefit from a fixed, higher-detail inference view.
+            # The mask remains in original coordinates and outside-road pixels
+            # stay excluded. Segmentation comparison uses its original view.
+            h,w = frame.shape[:2]
+            detail_plan = detail_inference_plan(w,h,zones,detection_area,
+                int(config.get("image_size",960)),
+                "off" if args.segmentation_tracking else config.get("small_object_mode","auto"))
+            if detail_plan != last_detail_plan:
+                crop, detail_size = detail_plan
+                print(f"【小区画推論】入力 {detail_size}px / 元映像上の推論範囲 {crop[2]-crop[0]}×{crop[3]-crop[1]}px")
+                last_detail_plan = detail_plan
             vehicles, blockers = infer_frame(
                 vehicle_model, obstacle_model, frame,
                 float(config.get("tracking_confidence", 0.15)),
@@ -1198,7 +1226,7 @@ def main():
                 image_size=int(config.get("image_size", 960)),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
-                detection_area=detection_area,
+                detection_area=detection_area, detail_plan=detail_plan,
             )
             if segmentation_model is not None:
                 segmentation_frame, _, _ = inference_frame(

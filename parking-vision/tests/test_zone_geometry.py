@@ -2,7 +2,7 @@
 import unittest
 
 from monitor import inside, load_config, space_for
-from zone_geometry import normalize_corners, audit_zones
+from zone_geometry import normalize_corners, audit_zones, small_zone_ids, detail_inference_plan
 
 
 class ZoneGeometryRegressionTest(unittest.TestCase):
@@ -12,6 +12,28 @@ class ZoneGeometryRegressionTest(unittest.TestCase):
         self.assertTrue(inside((.2, .35), ordered))
         self.assertFalse(inside((.7, .35), ordered))
         self.assertEqual(space_for((.2, .35), {"space_001": ordered}), "space_001")
+
+    def test_small_valid_quadrilateral_is_not_a_calibration_error(self):
+        corners=[[.45,.30],[.453,.304],[.453,.30],[.45,.304]]
+        zone=normalize_corners(corners)
+        self.assertTrue(inside((.4515,.302),zone))
+        self.assertEqual(small_zone_ids({"space_tiny":zone}),["space_tiny"])
+        self.assertEqual(audit_zones({"space_tiny":zone}),[])
+        with self.assertRaises(ValueError):
+            normalize_corners([[.45,.30],[.451,.301],[.452,.302],[.453,.303]])
+
+    def test_small_stall_uses_high_detail_and_only_explicit_roi(self):
+        zones={"s":normalize_corners([[.45,.3],[.453,.3],[.453,.304],[.45,.304]])}
+        roi=[[.4,.2],[.7,.2],[.7,.6],[.4,.6]]
+        crop,size=detail_inference_plan(1920,1080,zones,roi,960)
+        self.assertGreater(size,960)
+        self.assertGreater(crop[0],0)
+        self.assertGreater(crop[1],0)
+        self.assertLess(crop[2],1920)
+        self.assertLess(crop[3],1080)
+        self.assertEqual(detail_inference_plan(1920,1080,zones,roi,960,"off"),((0,0,1920,1080),960))
+        self.assertEqual(detail_inference_plan(1920,1080,zones,[],960),((0,0,1920,1080),1536))
+        self.assertEqual(detail_inference_plan(1920,1080,{"n":[[.1,.1],[.3,.1],[.3,.3],[.1,.3]]},roi,960),((0,0,1920,1080),960))
 
     def test_reject_duplicate_and_collinear_points(self):
         with self.assertRaises(ValueError):

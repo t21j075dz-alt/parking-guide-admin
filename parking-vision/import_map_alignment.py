@@ -74,7 +74,7 @@ def checked_alignment(config, alignment, allow_new_camera_view=False):
                 and 0 <= v <= 1 for v in point
             ):
                 raise ValueError(uid + " の座標が画像範囲外です")
-        # 並び順を正規化。極小枠・自己交差・一直線の枠は拒否する。
+        # 並び順を正規化。小さな有効区画は維持し、退化・不正な四隅は拒否する。
         try:
             validated[uid] = normalize_corners(polygon)
         except ValueError as exc:

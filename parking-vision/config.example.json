@@ -26,6 +26,7 @@
   "pedestrian_gate": {},
   "pedestrian_operations": {},
   "image_size": 960,
+  "small_object_mode": "auto",
   "tracking_confidence": 0.15,
   "occupied_hold_seconds": 8,
   "blocked_confirm_seconds": 2,

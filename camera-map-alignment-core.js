@@ -220,15 +220,19 @@
         if(skipOutside){excluded.push(uid);continue;}
         throw new Error(uid+" が撮影範囲外です。カメラを追加するか対応点を見直してください。");
       }
-      if(Math.abs(signedArea(result))<0.00001 || hullArea(result)<0.00001){
-        if(skipOutside){excluded.push(uid);continue;}
-        throw new Error(uid+" が極端に小さく映ります。カメラの位置を変更してください。");
-      }
-      // 4頂点が適切な周回順になるかを保証。視点が床面の裏側に回る変換も拒否。
-      if(Math.abs(Math.abs(signedArea(result))-hullArea(result))>1e-6){
+      // 四隅の形を相対的に検証し、小ささだけで映像内の区画を除外しない。
+      // 投影の順序は従来のまま維持し、自己交差を並び替えで隠さない。
+      const hull=hullArea(result);
+      if(hull>1e-12 && Math.abs(Math.abs(signedArea(result))-hull)>Math.max(1e-12,hull*.0001)){
         throw new Error(uid+" の四隅が交差しています。対応点を選び直してください。");
       }
-      zones[uid]=result.map(p=>p.map(n=>Number(Math.max(0,Math.min(1,n)).toFixed(7))));
+      const clamped=result.map(p=>p.map(n=>Number(Math.max(0,Math.min(1,n)).toFixed(8))));
+      try{normalizeCameraZone(clamped);}
+      catch(error){
+        if(skipOutside){excluded.push(uid);continue;}
+        throw new Error(uid+" の四隅の形が不正です: "+error.message);
+      }
+      zones[uid]=clamped;
     }
     if(!Object.keys(zones).length)throw new Error("カメラ映像に完全に入る駐車区画がありません。画角と対応点を確認してください。");
     return {space_uids:Object.keys(zones),space_zones:zones,excluded_space_uids:excluded,
@@ -242,27 +246,30 @@
     const coords=corners.map(p=>{
       point(p);
       if(p.some(n=>n<0||n>1))throw new Error("駐車枠は写真の内側に指定してください。");
-      return p.slice();
+      return p.map(n=>Number(n.toFixed(8)));
     });
     const cx=coords.reduce((a,p)=>a+p[0]/4,0);
     const cy=coords.reduce((a,p)=>a+p[1]/4,0);
     const ordered=coords.slice().sort((a,b)=>
       Math.atan2(a[1]-cy,a[0]-cx)-Math.atan2(b[1]-cy,b[0]-cx));
-    if(new Set(ordered.map(p=>p.map(x=>x.toFixed(5)).join(":"))).size!==4)
+    if(new Set(ordered.map(p=>p.join(":"))).size!==4)
       throw new Error("同じ角を複数回選んでいます。別の四隅を指定してください。");
-    if(Math.abs(signedArea(ordered))<.00005)
-      throw new Error("枠が小さすぎるか、四隅がほぼ一直線です。");
+    const xs=ordered.map(p=>p[0]),ys=ordered.map(p=>p[1]);
+    const width=Math.max(...xs)-Math.min(...xs),height=Math.max(...ys)-Math.min(...ys);
+    const area=Math.abs(signedArea(ordered));
+    if(width<=0 || height<=0 || area<Math.max(1e-12,width*height*.0001))
+      throw new Error("駐車枠の四隅がほぼ一直線、または面積がありません。");
     const signs=[];
     for(let i=0;i<4;i++){
       const a=ordered[i],b=ordered[(i+1)%4],c=ordered[(i+2)%4];
       const z=(b[0]-a[0])*(c[1]-b[1])-(b[1]-a[1])*(c[0]-b[0]);
-      if(Math.abs(z)<.0000005)
+      if(Math.abs(z)<Math.max(1e-13,area*.0001))
         throw new Error("四隅の形が崩れています。区画の白線に沿って選び直してください。");
       signs.push(z>0);
     }
     if(!signs.every(v=>v===signs[0]))
       throw new Error("四隅が凸四角形になりません。枠線に沿って指定してください。");
-    return ordered.map(p=>p.map(n=>Number(n.toFixed(5))));
+    return ordered;
   }
 
   /** 管理マップのUIDを保存し、カメラ側の個別枠だけ上書きする。

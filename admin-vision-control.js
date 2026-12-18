@@ -12,6 +12,7 @@
   let activeProfile = null;
   let zoneChoiceKey="";
   let lastMode = "";
+  let lastShownFailure = "";
   let gatePhotoUrl = "", gateStep = 0, gatePhotoReady = false, gatePhotoProfile = "";
   let cameraBusy=false, cameraScanning=false, cameraRows=[], rawId="", rawUrl="", rawGeneration=0;
   let cameraReady=false, cameraProfile="", cameraVisit=false, rawFrameSeen=false;
@@ -99,11 +100,18 @@
     $("profile-status").textContent = p.registered ? p.cameraId + " / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
     $("job").textContent = running ? (status.mode === "calibrate" ? "校正実行中：別ウィンドウで区画を登録し、Qで保存／Escで終了してください。" : "実行中：" + status.mode + " / " + status.profile) :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
-    $("log").textContent = status.log.join("\n");
-    if (status.mode === "calibrate" && status.exit !== null && status.exit !== 0 && !$("action-error").textContent) {
-      $("action-error").textContent = "校正が異常終了しました。処理ログを確認してください。";
-      $("log").closest("details").open = true;
-    }
+    const logText=status.log.join("\n");
+    if($("log").textContent!==logText) $("log").textContent=logText;
+    if (status.exit !== null && status.exit !== 0 && !running) {
+      const failureKey=status.profile+":"+status.mode+":"+status.exit+":"+logText;
+      if(failureKey!==lastShownFailure){
+        lastShownFailure=failureKey;
+        if(!$("action-error").textContent) $("action-error").textContent=
+          (status.mode==="calibrate"?"校正":"判定")+"が異常終了しました。処理ログの末尾に原因が表示されています。";
+        $("log").closest("details").open=true;
+        $("log").scrollTop=$("log").scrollHeight;
+      }
+    } else lastShownFailure="";
     const nextApproval = status.approval || null;
     if (nextApproval?.id !== approvalId) approvalId = null;
     $("approve").hidden = !nextApproval;

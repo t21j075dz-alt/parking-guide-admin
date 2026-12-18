@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from detection_area import validate_area,validate_coverage,contains,filter_detections,mask_frame
-from monitor import infer_frame
+from monitor import infer_frame, detector_boxes
 
 
 class DetectionAreaTests(unittest.TestCase):
@@ -57,6 +57,43 @@ class DetectionAreaTests(unittest.TestCase):
         self.assertIs(aux.predict.call_args.args[0],masked)
         masking.assert_called_once()
         self.assertTrue((frame==1).all())
+
+    def test_small_valid_detection_area_is_accepted(self):
+        roi=validate_area([[.5,.4],[.502,.4],[.502,.403],[.5,.403]])
+        self.assertTrue(contains((.501,.401),roi))
+
+    def test_detail_crop_maps_box_and_contact_to_original_coordinates(self):
+        import numpy as np
+        frame=np.ones((100,200,3),dtype=np.uint8)
+        masked=np.zeros_like(frame)
+        # Fake model emits crop-relative detections. Full-frame car
+        # at (65,47) is inside the permitted window; second outside.
+        def tensor(values):
+            m=Mock()
+            m.cpu.return_value.tolist.return_value=values
+            m.int.return_value=m
+            return m
+        boxes=Mock()
+        boxes.xyxy=tensor([[10,10,20,17],[75,10,80,17]])
+        boxes.cls=tensor([0,0])
+        boxes.conf=tensor([.9,.9])
+        boxes.id=tensor([7,8])
+        result=Mock()
+        result.boxes=boxes
+        result.names={0:"car"}
+        primary=Mock()
+        primary.track.return_value=[result]
+        roi=[[.2,.2],[.6,.2],[.6,.8],[.2,.8]]
+        with patch("monitor.inference_frame",return_value=(frame,False,100)),patch("monitor.mask_frame",return_value=masked):
+            cars,_=infer_frame(primary,None,frame,.15,detection_area=roi,
+                               detail_plan=((50,30,130,80),1536))
+        self.assertEqual(primary.track.call_args.args[0].shape,(50,80,3))
+        self.assertEqual(primary.track.call_args.kwargs["imgsz"],1536)
+        self.assertEqual(len(cars),1)
+        self.assertEqual(cars[0]["bbox"],[60,40,70,47])
+        self.assertAlmostEqual(cars[0]["point"][0],.325)
+        self.assertAlmostEqual(cars[0]["point"][1],.47)
+        self.assertEqual(cars[0]["track_id"],7)
 
     def test_real_opencv_mask_preserves_frame_dimensions_and_source(self):
         try:

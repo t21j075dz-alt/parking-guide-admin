@@ -67,8 +67,8 @@ def validate_area(points):
         prev,nxt=polygon[i-1],polygon[(i+1)%len(polygon)]
         if abs(cross(prev,p,nxt))<=EPS and (on_segment(prev,p,nxt) or on_segment(nxt,prev,p)):
             raise ValueError("判定範囲の境界が折り返しています")
-    if abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in e)) < .0001:
-        raise ValueError("判定範囲が小さすぎます")
+    if abs(sum(a[0]*b[1]-b[0]*a[1] for a,b in e)) < 2e-9:
+        raise ValueError("判定範囲の面積がありません。境界に沿って指定してください")
     return polygon
 
 

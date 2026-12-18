@@ -215,7 +215,7 @@ test("individual photo correction overrides only selected UID in automatic proje
 
 test("photo-first polygons reject degenerate geometry and non-map UIDs",()=>{
   assert.throws(()=>normalizeCameraZone([[0,0],[0,0],[.5,.2],[.2,.5]]),/同じ角/);
-  assert.throws(()=>normalizeCameraZone([[.1,.1],[.2,.2],[.3,.3],[.4,.4]]),/小さすぎる/);
+  assert.throws(()=>normalizeCameraZone([[.1,.1],[.2,.2],[.3,.3],[.4,.4]]),/ほぼ一直線/);
   assert.throws(()=>normalizeCameraZone([[.1,.1],[.1,.2],[.2,.2]]),/4か所/);
   const map={canvas:{width:1000,height:1000},objects:[
     {uid:"space_001",objectType:"parkingSpace",x:50,y:50,width:50,height:70,
@@ -224,4 +224,19 @@ test("photo-first polygons reject degenerate geometry and non-map UIDs",()=>{
     [.1,.1],[.2,.1],[.2,.2],[.1,.2]]}),/登録された駐車枠がありません/);
   assert.throws(()=>composeCameraZones(map,null,{space_999:[
     [.1,.1],[.2,.1],[.2,.2],[.1,.2]]}),/存在しない区画/);
+});
+
+test("small valid fixed-camera stalls stay registered while outside stalls stay excluded",()=>{
+  const polygon=normalizeCameraZone([[.45,.3],[.453,.304],[.453,.3],[.45,.304]]);
+  assert.equal(polygon.length,4);
+  const distant={canvas:{width:1000,height:1000},objects:[
+    {uid:"space_tiny",objectType:"parkingSpace",x:450,y:300,width:2,height:3,rotation:0},
+    {uid:"space_outside",objectType:"parkingSpace",x:460,y:306,width:2,height:3,rotation:0,cameraCoverage:"outside"}
+  ]};
+  const projected=generateZones(distant,anchors,anchors,{skipOutsideFrame:true});
+  assert.deepEqual(projected.space_uids,["space_tiny"]);
+  assert.deepEqual(projected.excluded_space_uids,["space_outside"]);
+  const manual=composeCameraZones(distant,null,{space_tiny:polygon,space_outside:polygon});
+  assert.deepEqual(manual.space_uids,["space_tiny"]);
+  assert.deepEqual(manual.excluded_space_uids,["space_outside"]);
 });

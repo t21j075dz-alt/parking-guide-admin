@@ -57,9 +57,13 @@ def bottom_footprint_candidate(detection, zones, inside):
         return None, set(), None
     width, height = size
     x1, y1, x2, y2 = map(float, box)
-    if x2 - x1 < 10 or y2 - y1 < 10:
+    if x2 <= x1 or y2 <= y1:
         return None, set(), None
+    # 3-9px distant vehicles can provide meaningful observations. Sub-3px
+    # boxes may only make a touched stall uncertain, never confirm it.
+    tiny = min(x2-x1, y2-y1) < 3
     counts = {uid: 0 for uid in zones}
+    ambiguous_hits = set()
     for yf in (.92, .965, .995):
         for xf in (.10, .20, .30, .40, .50, .60, .70, .80, .90):
             point = ((x1 + (x2 - x1) * xf) / width,
@@ -67,11 +71,13 @@ def bottom_footprint_candidate(detection, zones, inside):
             hits = [uid for uid, polygon in zones.items() if inside(point, polygon)]
             if len(hits) == 1:
                 counts[hits[0]] += 1
+            elif len(hits)>1:
+                ambiguous_hits.update(hits)
     ranked = sorted(counts.items(), key=lambda pair: pair[1], reverse=True)
     uid, count = ranked[0] if ranked else (None, 0)
     second = ranked[1][1] if len(ranked) > 1 else 0
     total = sum(counts.values())
-    touched = {uid for uid, score in counts.items() if score >= 3}
+    touched = {uid for uid, score in counts.items() if score >= 3} | ambiguous_hits
     # Example: 14:11 for two adjacent spaces => strongest one wins.
     # A true 12:12 split remains ambiguous: UNKNOWN, not a false neighbor.
     winner = (
@@ -107,6 +113,11 @@ def bottom_footprint_candidate(detection, zones, inside):
                     and nearest <= runner_up * .64
                     and n >= total * .30):
                 winner = zone_uid
+    if tiny:
+        touched.update(uid for uid, n in counts.items() if n)
+        if winner:
+            touched.add(winner)
+        return None, touched, anchor
     return winner, touched, anchor
 
 
@@ -114,14 +125,22 @@ def bottom_footprint_candidate(detection, zones, inside):
 class TrackHistory:
     samples: deque = field(default_factory=deque)
     last_seen: float = -1.0
+    size_samples: deque = field(default_factory=lambda: deque(maxlen=20))
 
-    def update(self, clock, position):
+    def update(self, clock, position, size_scale=1.0):
         if self.last_seen >= 0 and clock - self.last_seen > MAX_GAP_SECONDS:
             self.samples.clear()
+            self.size_samples.clear()
+        self.size_samples.append(size_scale)
         self.last_seen = clock
         self.samples.append((clock, position))
         while self.samples and clock - self.samples[0][0] > TRACK_HISTORY_SECONDS:
             self.samples.popleft()
+
+    def motion_scale(self):
+        # Median apparent size stabilizes thresholds when a car turns.
+        values = sorted(self.size_samples)
+        return values[len(values)//2] if values else 1.
 
     def is_stopped(self, clock):
         if len(self.samples) < 3:
@@ -135,8 +154,9 @@ class TrackHistory:
         xs = sorted(p[0] for _, p in recent)
         ys = sorted(p[1] for _, p in recent)
         center = xs[len(xs)//2], ys[len(ys)//2]
-        return (hypot(last[0]-oldest[1][0], last[1]-oldest[1][1]) <= .016
-                and sum(hypot(p[0]-center[0], p[1]-center[1]) <= .017
+        scale = self.motion_scale()
+        return (hypot(last[0]-oldest[1][0], last[1]-oldest[1][1]) <= .016 * scale
+                and sum(hypot(p[0]-center[0], p[1]-center[1]) <= .017 * scale
                         for _, p in recent) >= .85 * len(recent))
 
     def is_moving(self, clock):
@@ -147,7 +167,7 @@ class TrackHistory:
             if len(samples) < 2 or samples[-1][0] - samples[0][0] < .4:
                 continue
             first, last = samples[0][1], samples[-1][1]
-            if hypot(last[0]-first[0], last[1]-first[1]) >= minimum:
+            if hypot(last[0]-first[0], last[1]-first[1]) >= minimum * self.motion_scale():
                 return True
         return False
 
@@ -208,26 +228,32 @@ class RecordedParkingStateMachine:
         ambiguous = set()
 
         for detection in detections:
-            if (detection.get("monitored") is False
-                    or detection.get("night_verified") is False
-                    or detection.get("confidence", 0) < .35):
-                # An unverified car-like object cannot confirm a stall.
+            if detection.get("monitored") is False:
                 continue
-            tid = detection.get("track_id")
-            if tid is None:
-                continue
-            tid = int(tid)
             uid, touched, anchor = bottom_footprint_candidate(
                 detection, zones, inside
             )
             if anchor is None:
                 continue
+            tid = detection.get("track_id")
+            x1,y1,x2,y2 = map(float,detection["bbox"])
+            if (tid is None or min(x2-x1,y2-y1)<3 or detection.get("night_verified") is False
+                    or detection.get("confidence", 0) < .35):
+                # Small/weak/untracked candidates must not confirm occupancy
+                # or be mistaken for evidence of an empty stall.
+                ambiguous.update(touched)
+                if uid:
+                    ambiguous.add(uid)
+                continue
+            tid = int(tid)
             if self.geometry_fusion is not None:
                 uid, touched, basis = self.geometry_fusion.resolve(
                     detection, uid, touched, now)
                 detection["demo_geometry_basis"] = basis
             history = self.tracks.setdefault(tid, TrackHistory())
-            history.update(now, anchor)
+            width,height = detection["image_size"]
+            size_scale = max(.18, min(1., max((x2-x1)/width,(y2-y1)/height)/.09))
+            history.update(now, anchor, size_scale)
             tracked_all[tid] = {"zone": uid, "anchor": anchor,
                                 "moving": history.is_moving(now),
                                 "stopped": history.is_stopped(now),
