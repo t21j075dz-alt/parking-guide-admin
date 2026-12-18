@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261218-drive-recovery"></script>
+<script defer src="./admin-vision-control.js?v=20261218-detection-area"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -40,8 +40,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261218-drive-recovery">
-<script defer src="./admin-modes.js?v=20261218-drive-recovery"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261218-detection-area">
+<script defer src="./admin-modes.js?v=20261218-detection-area"></script>
 <script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
 <body data-admin-locked="true">
@@ -149,6 +149,10 @@
 
 <div class="vision-camera-settings">
 <button type="button" id="vision-calibrate">映像上の区画を登録・校正</button>
+<button type="button" id="vision-detection-area">カメラの判定範囲を設定</button>
+<p id="vision-detection-area-status" class="muted" role="status">判定範囲：未確認</p>
+<p class="muted">判定対象の駐車場の外周を順に3点以上クリックし、Enterで確定、Qで保存。道路などは範囲外にしてください。既存の区画設定は変更しません。</p>
+<p class="muted" data-vision-recording-only>日光の固定カメラは区画と判定範囲を全録画で共通利用します。録画変更時は位置の確認のみ行います。</p>
 <p class="muted">校正画面は研究PCに開きます。Qで保存、Escで取り消し。画像は撮影範囲が一致するものを指定してください。</p>
 </div>
 <section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row" data-vision-live-only><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p data-vision-live-only id="vision-history" style="white-space:pre-line"></p></section>

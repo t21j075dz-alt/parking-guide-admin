@@ -74,7 +74,7 @@ class AdminVisionServerTests(unittest.TestCase):
                  "camera_kind":"usb","camera_backend":"dshow","camera_verified_external":True,
                  "space_uids":["space_a"],"space_zones":{"space_a":[[0,0],[1,1]]},
                  "calibration_capture":{"source":0},"entry_zone":[[0,0]],
-                 "initially_confirmed_empty_uids":["space_a"]}
+                 "initially_confirmed_empty_uids":["space_a"], "detection_area":[[0,0],[1,0],[1,1],[0,1]]}
             path.write_text(json.dumps(cfg),encoding="utf-8")
             with patch.object(controller,"VISION",Path(temp)):
                 controller.register("usb",{"ids":["space_a"],"camera":0,"backend":"auto","external":True})
@@ -83,6 +83,21 @@ class AdminVisionServerTests(unittest.TestCase):
             self.assertEqual(actual["space_zones"],{})
             self.assertNotIn("calibration_capture",actual)
             self.assertEqual(actual["initially_confirmed_empty_uids"],[])
+            self.assertEqual(actual["detection_area"],[])
+
+    def test_roi_calibration_launch_does_not_request_slot_rewrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            path=root/"config_nikko_video_demo.json"
+            video=root/"test.mp4"
+            video.write_bytes(b"test")
+            cfg={"facility_id":"nikko-test-001","space_uids":["space_001"]}
+            path.write_text(json.dumps(cfg),encoding="utf-8")
+            with patch.object(controller,"VISION",root):
+                cmd,_=controller.build_command({"profile":"nikko_video","mode":"calibrate",
+                    "facility":"nikko-test-001","ids":["space_001"],"media":str(video),"detectionAreaOnly":True},root)
+            self.assertEqual(cmd,["calibrate.py","--config",str(path),"--detection-area-only","--source",str(video)])
+            self.assertEqual(json.loads(path.read_text()),cfg)
 
     def test_never_serves_private_files(self):
         for path in ["/parking-vision/config.json","/parking-vision/config.example.json","/.git/config","/../config.json","/README.md"]:

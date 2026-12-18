@@ -40,6 +40,7 @@ from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
 from zone_geometry import normalize_corners, audit_zones
+from detection_area import validate_area, validate_coverage, mask_frame, filter_detections, display_area
 from zone_labels import fitted_label, short_label
 from tracker_selection import select_tracker
 from tracking_display import display_state, TWO_WHEELS
@@ -129,6 +130,8 @@ def load_config(path: str) -> dict:
     for name in ("entry_zone", "exit_zone", "safety_monitor_zone"):
         if content.get(name) and not valid_polygon(content[name]):
             raise ValueError(f"{name} の範囲が正しくありません")
+    content["detection_area"] = validate_area(content.get("detection_area"))
+    validate_coverage(content["detection_area"],zones)
     for key in ("safety_pedestrian_threshold", "safety_bicycle_threshold"):
         if key in content and (not isinstance(content[key], int) or
                                isinstance(content[key], bool) or content[key] < 1):
@@ -654,10 +657,11 @@ def classify_spaces(vehicles: list[dict], blockers: list[dict], zones: dict,
 def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
                 tracker_file: str = DEFAULT_TRACKER, image_size: int = 960,
                 occupancy_confidence: float = 0.35,
-                night_vision_mode: str = "auto"):
+                night_vision_mode: str = "auto", detection_area=None):
     """モデルが使えるか確認し、車体底面判定で追跡する。"""
     height, width = frame.shape[:2]
     model_frame, _, _ = inference_frame(frame, mode=night_vision_mode)
+    model_frame = mask_frame(model_frame,detection_area)
     results = vehicle_model.track(
         model_frame, persist=True, tracker=tracker_file, conf=confidence,
         imgsz=image_size, verbose=False,
@@ -666,19 +670,22 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
     # Only the bottom of the vehicle detection box decides stall location.
     # Untrained Hough wheel-circle estimates are not executed.
     # 追跡器には低確信度の検出も渡すが、占有判定には最低限の信頼を求める。
-    # IDの連続性向上のため、検出した車両そのものはここでは除外しない。
+    # 信頼度だけで車両候補を除外せず、明示した判定範囲の外だけ除外する。
     blockers = [d for d in detector_boxes(results[0], width, height, BLOCKING_NAMES)
                 if d["confidence"] >= occupancy_confidence]
     if obstacle_model:
         results_extra = obstacle_model.predict(model_frame, conf=confidence, verbose=False)
         # Pedestrians come from a tracking model, never an untracked second detection.
         blockers.extend(detector_boxes(results_extra[0], width, height, BLOCKING_NAMES - {"person"}))
+    vehicles = filter_detections(vehicles,detection_area)
+    blockers = filter_detections(blockers,detection_area)
     mark_vehicle_overlap(blockers, vehicles)
     return vehicles, blockers
 
 
 def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
-            segmentation_preview=False, segmentation_tracking=False, space_labels=None):
+            segmentation_preview=False, segmentation_tracking=False, space_labels=None,
+            detection_area=None):
     """YOLOの認識結果を、研究発表で見返せる映像に描画する。
 
     検出の囲み・クラス名・信頼度・追跡ID・駐車状態を必ず区別する。
@@ -692,7 +699,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     space_labels = space_labels or {}
     # 下部に説明帯を足し、白飛びした画像の上でも文字を読めるようにする。
     view = cv2.copyMakeBorder(
-        frame.copy(), 0, 98, 0, 0, cv2.BORDER_CONSTANT, value=(22, 25, 29)
+        display_area(frame,detection_area).copy(), 0, 98, 0, 0, cv2.BORDER_CONSTANT, value=(22, 25, 29)
     )
     labels = {
         "available": ("AVAILABLE", (70, 195, 70)),
@@ -952,7 +959,7 @@ def main():
             print("【比較】以前と同じ輪郭設定へ戻す場合は -SegmentationQuality Standard を使用してください。")
         if args.segmentation_tracking:
             print("【車両セグメンテーション追跡】車両検出・マスク・生IDを同じYOLO-segモデルで生成します。")
-            print("【比較実験】監視範囲の外でも匿名ID追跡を継続。区画への公開はしません。")
+            print("【比較実験】明示した判定範囲の内側では、区画外の匿名ID追跡も継続。区画への公開はしません。")
         else:
             print("【安全】輪郭は表示と比較CSVのみに使用。駐車状態・追跡ID・Supabase判定は従来方式。")
 
@@ -977,6 +984,11 @@ def main():
             verify_cloud_layout(writer, config)
 
     zones = config["space_zones"]
+    detection_area = config.get("detection_area") or []
+    if detection_area:
+        print("【カメラ判定範囲】指定した多角形の内側だけを推論・追跡・集計します。外側は除外。")
+    else:
+        print("【カメラ判定範囲】未設定（従来の全画面検出）。管理者アプリで範囲を設定できます。")
     initial_empty_deadline = None
     if config.get("initial_empty_verified_at"):
         try:
@@ -1072,9 +1084,8 @@ def main():
         first_h, first_w = first_frame.shape[:2]
         if video_mode and config.get("facility_id") == "nikko-test-001":
             # 録画用の校正情報は実カメラの校正と別管理。解像度も照合する。
-            expected = config["recorded_calibration"]
-            if (first_w != expected["width"] or first_h != expected["height"]):
-                raise ValueError("日光の動画の解像度が校正時と異なります。区画を再登録してください")
+            from nikko_video_config import assert_shared_view
+            assert_shared_view(config,first_w,first_h)
         else:
             assert_calibrated_view(config, first_w, first_h)
         print(f"【映像サイズ】{first_w} x {first_h}（元画像を切り抜かずに解析）")
@@ -1084,18 +1095,18 @@ def main():
                 # 先頭・中間・末尾の映像それぞれに区画を重ねて目視確認。
                 from import_nikko_map_alignment import verify_samples
                 if control is None:
-                    verify_samples(args.video, zones, (first_w, first_h), space_labels=config.get("space_labels"))
+                    verify_samples(args.video, zones, (first_w, first_h), space_labels=config.get("space_labels"), detection_area=detection_area)
                 else:
                     from admin_vision_contract import approve_preview
                     verify_samples(args.video, zones, (first_w, first_h),
-                        approve=lambda view, message: approve_preview(control, view, cv2, message), space_labels=config.get("space_labels"))
+                        approve=lambda view, message: approve_preview(control, view, cv2, message), space_labels=config.get("space_labels"), detection_area=detection_area)
             elif control is not None:
                 from admin_vision_contract import approve_preview
                 if not approve_preview(control, draw_demo_watermark(overlay(first_frame, zones,
-                        {uid: "unknown" for uid in zones}, [], [], space_labels=config.get("space_labels")), cv2, 0), cv2,
+                        {uid: "unknown" for uid in zones}, [], [], space_labels=config.get("space_labels"), detection_area=detection_area), cv2, 0), cv2,
                         "録画冒頭の映像と区画が一致している場合のみ承認してください"):
                     return
-            elif not verify_overlay_with_operator(first_frame, zones, cv2, space_labels=config.get("space_labels")):
+            elif not verify_overlay_with_operator(first_frame, zones, cv2, space_labels=config.get("space_labels"), detection_area=detection_area):
                 print(f"【実演中止】録画と{len(zones)}区画が一致しないため共有しません。")
                 return
             if nikko_replay:
@@ -1176,10 +1187,12 @@ def main():
                 image_size=int(config.get("image_size", 960)),
                 occupancy_confidence=float(config.get("confidence", 0.35)),
                 night_vision_mode=str(config.get("night_vision_mode", "auto")),
+                detection_area=detection_area,
             )
             if segmentation_model is not None:
                 segmentation_frame, _, _ = inference_frame(
                     frame, mode=str(config.get("night_vision_mode", "auto")))
+                segmentation_frame=mask_frame(segmentation_frame,detection_area)
                 if args.segmentation_tracking:
                     # The same segment model supplies raw YOLO tracking IDs,
                     # detection boxes, classes AND instance masks. The
@@ -1194,6 +1207,7 @@ def main():
                         segmentation_results[0], frame.shape, VEHICLE_NAMES,
                         CLASS_ALIASES, config["space_zones"], inside,
                     )
+                    vehicles=filter_detections(vehicles,detection_area)
                     mark_vehicle_overlap(blockers, vehicles)
                 else:
                     segmentation_results = infer_segments(
@@ -1208,6 +1222,7 @@ def main():
             if pedestrian_model is not None:
                 # Only supply classes missing from the primary model. Do not double-count people.
                 aux_frame, _, _ = inference_frame(frame, mode=config.get("night_vision_mode", "auto"))
+                aux_frame=mask_frame(aux_frame,detection_area)
                 aux = pedestrian_model.track(aux_frame, persist=True, tracker=tracker_file,
                     conf=float(config.get("tracking_confidence", .15)), imgsz=int(config.get("image_size",960)), verbose=False)[0]
                 h,w = frame.shape[:2]
@@ -1221,7 +1236,13 @@ def main():
                     if d.get("track_id") is not None:
                         d["track_id"] = -1-int(d["track_id"])
                 vehicles.extend(extras)
+                vehicles=filter_detections(vehicles,detection_area)
+                blockers=filter_detections(blockers,detection_area)
                 mark_vehicle_overlap(blockers,vehicles)
+            # Apply the boundary after ALL detection sources as well, before IDs,
+            # occupancy, pedestrian crossings, diagnostics and safety statistics.
+            vehicles=filter_detections(vehicles,detection_area)
+            blockers=filter_detections(blockers,detection_area)
             now = time.monotonic()
             # Video replay uses footage timestamps for identity and motion.
             # CPU stalls do not become fake 5-second vehicle observations.
@@ -1345,6 +1366,7 @@ def main():
                 phases, segmentation_preview=segmentation_model is not None,
                 segmentation_tracking=args.segmentation_tracking,
                 space_labels=config.get("space_labels"),
+                detection_area=detection_area,
             )
             if video_mode:
                 from video_demo_support import draw_demo_phase_labels

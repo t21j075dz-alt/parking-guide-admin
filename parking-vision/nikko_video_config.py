@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """道の駅日光の過去録画を仮想ライブカメラにする専用・安全な設定。
 
-自宅実カメラの config.json は読み込むだけ。動画の区画位置は録画ごとに校正。
+自宅実カメラの config.json は読み込むだけ。日光の固定カメラで共通の区画校正を使用。
 実際の施設の「現在の空き」と録画の状態は混ぜない。
 """
 from __future__ import annotations
@@ -121,7 +121,7 @@ def video_signature(video):
 
 
 def checked_ready(config, video):
-    """校正した動画そのもの・撮影範囲内の登録区画を確認。"""
+    """日光の同一固定カメラ用共通校正を検査。動画ごとのハッシュ一致は不要。"""
     checked_config(config)
     zones = config["space_zones"]
     ids = config["space_uids"]
@@ -140,13 +140,24 @@ def checked_ready(config, video):
     for warning in warnings:
         print("【映像内の区画に注意】" + warning)
     capture = config.get("recorded_calibration") or {}
-    if capture.get("signature") != video_signature(video):
-        raise ValueError(
-            "この録画と区画登録時の動画が異なります。現在の動画で撮影範囲内の区画を再設定してください"
-        )
-    if not (capture.get("width", 0) > 0 and capture.get("height", 0) > 0):
+    from video_replay import validate_video
+    validate_video(video)
+    if not (type(capture.get("width")) is int and type(capture.get("height")) is int
+            and capture["width"] > 0 and capture["height"] > 0):
         raise ValueError("区画登録した動画の画像サイズが不明です。再設定してください")
+    from detection_area import validate_area, validate_coverage
+    validate_coverage(validate_area(config.get("detection_area")),normalized)
     return normalized
+
+
+def assert_shared_view(config,width,height):
+    """Normalized zones are reusable at a different resolution, same aspect ratio.
+    Actual scene agreement is still checked by the operator on three frames.
+    """
+    capture=config.get("recorded_calibration") or {}
+    old_w,old_h=capture.get("width",0),capture.get("height",0)
+    if min(old_w,old_h,width,height)<=0 or abs((width/height)/(old_w/old_h)-1)>.015:
+        raise ValueError("日光録画の縦横比が共通校正と異なります。画角を確認し、必要なら再校正してください")
 
 
 def record_video_calibration(config, video, width, height):
@@ -159,6 +170,7 @@ def record_video_calibration(config, video, width, height):
         "width": int(width),
         "height": int(height),
         "kind": "recorded_video",
+        "scope": "nikko_fixed_camera",
     }
     return config
 
@@ -189,6 +201,7 @@ def ensure_file(base_path, output_path, model="", ids=None, reset=False):
         original["space_uids"] = list(ids)
         original["space_zones"] = {}
         original.pop("recorded_calibration", None)
+        original.pop("detection_area", None)
         new = original
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         backup = output.with_name(output.stem + "_backup_" + stamp + ".json")

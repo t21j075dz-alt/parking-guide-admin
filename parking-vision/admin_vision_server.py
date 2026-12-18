@@ -91,6 +91,7 @@ def register(profile, data):
             for key in ("map_alignment", "calibration_capture", "initial_empty_verified_at"):
                 config.pop(key, None)
             config.pop("pedestrian_gate",None)
+            config.pop("detection_area",None)
             config.update(initially_confirmed_empty_uids=[], camera_verified_external=False,
                           camera_snapshots_enabled=False, public_snapshots_enabled=False)
     if config.get("publishable_key", "").startswith("ここに"):
@@ -107,7 +108,7 @@ def register(profile, data):
         validate_camera(camera, backend)
         if (config.get("source") != camera or config.get("camera_kind") != kind
                 or config.get("camera_backend", "auto") != backend):
-            config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[], pedestrian_gate={})
+            config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[], pedestrian_gate={}, detection_area=[])
             for key in ("calibration_capture", "map_alignment", "initial_empty_verified_at"):
                 config.pop(key, None)
             config["initially_confirmed_empty_uids"] = []
@@ -155,6 +156,8 @@ def build_command(data, directory):
     ids = validate_ids(data.get("ids"))
     if mode == "calibrate":
         command = ["calibrate.py", "--config", str(path)]
+        if data.get("detectionAreaOnly") is True:
+            command += ["--detection-area-only"]
         if profile in ("home_video", "nikko_video"):
             command += ["--source", media_path(data.get("media"), VIDEOS)]
         elif type(cfg.get("source")) is not int or cfg["source"] < 0 or cfg.get("camera_verified_external") is not True:
@@ -333,6 +336,7 @@ class Handler(BaseHTTPRequestHandler):
                             _, cfg = read_config(p)
                             profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
                                            "camera":cfg.get("source"), "backend":cfg.get("camera_backend", "auto"), "cameraId":cfg["camera_id"], "facility":cfg["facility_id"],
+                                           "detectionAreaPoints":len(cfg.get("detection_area") or []),
                                            "gate":cfg.get("pedestrian_gate") or {},
                                            "history":daily_history(cfg["facility_id"],cfg["camera_id"]) if p in ("usb","camo") else []}
                         except (OSError, ValueError):

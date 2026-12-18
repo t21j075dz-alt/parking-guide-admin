@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from nikko_video_config import (
     FACILITY_ID, CAMERA_ID, visible_space_uids, make_config, checked_config,
-    record_video_calibration, checked_ready, ensure_file, read_settings,
+    record_video_calibration, checked_ready, ensure_file, read_settings, assert_shared_view,
 )
 from import_nikko_map_alignment import (
     checked_projection, proposed_config, save_config,
@@ -59,7 +59,7 @@ class NikkoDynamicSpaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             visible_space_uids(space_uids="space_001,space_001")
 
-    def test_video_fingerprint_prevents_reusing_zones_for_another_video(self):
+    def test_same_fixed_camera_reuses_zones_for_different_recordings(self):
         with tempfile.TemporaryDirectory() as folder:
             first, second = Path(folder)/"first.mp4", Path(folder)/"second.mp4"
             first.write_bytes(b"original-video-data")
@@ -69,8 +69,14 @@ class NikkoDynamicSpaceTests(unittest.TestCase):
             config["space_zones"] = visible_zones(ids)
             record_video_calibration(config, first, 1280, 720)
             self.assertEqual(len(checked_ready(config, first)), 12)
-            with self.assertRaisesRegex(ValueError, "異なります"):
-                checked_ready(config, second)
+            shared=checked_ready(config, second)
+            self.assertEqual(shared,checked_ready(config, first))
+            self.assertEqual(config["recorded_calibration"]["scope"],"nikko_fixed_camera")
+            assert_shared_view(config,1920,1080)
+            with self.assertRaisesRegex(ValueError, "縦横比"):
+                assert_shared_view(config,1080,1920)
+            with self.assertRaises(ValueError):
+                checked_ready(config,Path(folder)/"missing.mp4")
             self.assertEqual(config["source"], -1)
             self.assertFalse(config["camera_snapshots_enabled"])
 

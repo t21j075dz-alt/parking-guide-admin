@@ -24,7 +24,7 @@ def checked_demo_facility(config):
 
 
 def require_demo_mode(config, args):
-    """録画と実カメラを厳密に分ける。日光は校正した動画以外を拒否。"""
+    """録画と実カメラを厳密に分ける。日光は共通の固定カメラ校正を検査。"""
     video = bool(args.video)
     if args.demo_publish and not video:
         raise ValueError("録画デモの共有には --video が必要です")
@@ -57,12 +57,12 @@ def draw_demo_watermark(view, cv2, elapsed):
     return view
 
 
-def verify_overlay_with_operator(frame, zones, cv2, space_labels=None):
+def verify_overlay_with_operator(frame, zones, cv2, space_labels=None, detection_area=None):
     """Never start a demo publish before a visual check of the video itself."""
     from monitor import overlay
 
     view = overlay(frame, zones,
-                   {uid: "unknown" for uid in zones}, [], [], space_labels=space_labels)
+                   {uid: "unknown" for uid in zones}, [], [], space_labels=space_labels,detection_area=detection_area)
     view = draw_demo_watermark(view, cv2, 0)
     window = f"RECORDED VIDEO - check {len(zones)} zones (S=OK Q=cancel)"
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
