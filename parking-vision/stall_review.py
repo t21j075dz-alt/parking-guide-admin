@@ -51,43 +51,60 @@ class StallReview:
         self.confirmed = set()
         self.uncertain = set()
         self.last_hits = set()
+        self.visible = []
         self.checked = set()
 
     def scan(self, frame):
         h,w = frame.shape[:2]
         masked = mask_frame(frame,self.area)
         tiles = review_windows(self.zones,w,h)
-        detections = []
+        # Tiled views can split a bus or an entire truck at both ends. Check
+        # the whole masked image independently of tracking and stall locations.
+        classes = {"car","vehicle","van","truck","bus"}
+        wide = self.model.predict([masked],imgsz=1280,conf=.23,verbose=False)[0]
+        detections = [dict(d,image_size=(w,h)) for d in
+                      self.boxes(wide,w,h,classes,(0,0))]
+        detections = filter_detections(detections,self.area)
         checked = set()
         for start in range(0,len(tiles),2):
             batch = tiles[start:start+2]
             crops = [masked[y:b,x:r].copy() for (x,y,r,b),_ in batch]
-            results = self.model.predict(crops,imgsz=832,conf=self.minimum,verbose=False)
+            results = self.model.predict(crops,imgsz=832,conf=.23,verbose=False)
             for result,((x,y,r,b),ids) in zip(results,batch):
                 checked.update(ids)
                 found = self.boxes(result,w,h,{"car","vehicle","van","truck","bus"},(x,y))
-                for d in filter_detections(found,self.area):
+                for d in filter_detections([dict(d,image_size=(w,h)) for d in found],self.area):
                     left,top,right,bottom = d["bbox"]
                     if ((x and left <= x+2) or (y and top <= y+2)
                             or (r<w and right >= r-2) or (b<h and bottom >= b-2)):
                         continue
-                    if d["confidence"] >= self.minimum:
-                        detections.append(dict(d,image_size=(w,h)))
+                    detections.append(d)
         if checked != set(self.zones):
             raise ValueError("全区画の拡大結果がそろいません")
         # 重複タイルの同じ車体をまとめてから、全区画を対象に一対一で照合。
         unique = []
         for d in sorted(detections,key=lambda v:v["confidence"],reverse=True):
-            if not any((box_iou(d["bbox"],s["bbox"]) or 0) >= .50 for s in unique):
+            duplicate = next((s for s in unique if (box_iou(d["bbox"],s["bbox"]) or 0) >= .50),None)
+            if duplicate is None:
                 unique.append(d)
+            elif (d.get("name") in {"bus","truck"} and duplicate.get("name") not in {"bus","truck"}
+                  and d["confidence"] >= max(.45,duplicate["confidence"]-.12)):
+                duplicate.update(name=d["name"],confidence=d["confidence"])
         return unique
 
     def observe(self, detections, now, main, statuses):
         self.checked = set(self.zones)
+        self.visible = []
+        # Low-score proposals may be displayed, but never grant occupancy.
+        for d in detections:
+            if d["confidence"] < self.minimum:
+                self.visible.append(dict(d,zone_candidate=None))
+        detections = [d for d in detections if d["confidence"] >= self.minimum]
         matches = sensor_matches(detections,self.zones,self.inside)
         hits = {}
         touched = set()
         for d,(uid,contact,_) in zip(detections,matches):
+            self.visible.append(dict(d,zone_candidate=uid))
             touched.update(contact)
             if not uid or statuses[uid] in ("occupied","blocked"):
                 continue
@@ -122,6 +139,31 @@ class StallReview:
         dy = (a[1]+a[3]-b[1]-b[3])/2
         return ((box_iou(a,b) or 0) >= .60
                 and hypot(dx/(a[2]-a[0]),dy/(a[3]-a[1])) <= .16)
+
+    def for_display(self, main, statuses, now):
+        """Overlay recent rechecks without injecting synthetic tracks into occupancy."""
+        if self.last is None or not 0 <= now-self.last <= 2.5 or self.warning:
+            return main
+        output = [dict(v) for v in main]
+        for d in self.visible:
+            uid = d.get("zone_candidate")
+            parked = uid in self.confirmed and statuses.get(uid)=="occupied"
+            if not parked and now-self.last > 1.25:
+                continue
+            overlap,match = max(((box_iou(d["bbox"],v.get("bbox")) or 0,v)
+                                 for v in output), key=lambda item:item[0],default=(0,None))
+            if overlap >= .45:
+                if (d.get("name") in {"bus","truck"} and match.get("name") not in {"bus","truck"}
+                        and d["confidence"] >= max(.45,match.get("confidence",0)-.12)):
+                    match.update(name=d["name"],confidence=d["confidence"])
+                if parked and match.get("zone_candidate") in (None,uid) and not match.get("demo_moving"):
+                    match.update(zone_candidate=uid,zone_basis="sensor-overlap",recorded_display_phase="stopped")
+                continue
+            if uid and any(v.get("zone_candidate")==uid for v in output):
+                continue
+            output.append(dict(d,track_id=None,review_only=True,stationary=parked,
+                               recorded_display_phase="stopped" if parked else None))
+        return output
 
     def _poll(self, frame, now):
         # Keep only one in-flight image. Results are timed by the original frame.
@@ -160,6 +202,7 @@ class StallReview:
             self.pending.clear()
             self.confirmed.clear()
             self.last_hits.clear()
+            self.visible.clear()
             self.last = None
         elif self.executor:
             result = self._poll(frame,now)

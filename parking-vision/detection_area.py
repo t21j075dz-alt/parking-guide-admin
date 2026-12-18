@@ -107,10 +107,25 @@ def validate_coverage(polygon,zones):
         raise ValueError("判定範囲の外に登録済み駐車枠があります。すべての判定区画を囲んでください: "+", ".join(outside[:8]))
 
 
+def heavy_contact(d, polygon):
+    """大型車の下辺中心が斜めの外周からはみ出す場合も車体下部を確認。"""
+    if d.get("name") not in {"bus","truck"} or not d.get("image_size") or not d.get("bbox"):
+        return False
+    w,h = d["image_size"]
+    x,y,r,b = d["bbox"]
+    if min(w,h,r-x,b-y) <= 0:
+        return False
+    def row(fraction):
+        return sum(contains(((x+(r-x)*u)/w,(y+(b-y)*fraction)/h),polygon)
+                   for u in (.15,.325,.5,.675,.85))
+    # At least one lower contact and a majority of the body must be in the ROI.
+    return row(.87) >= 1 and row(.70) >= 3 and row(.50) >= 3
+
+
 def filter_detections(detections, polygon):
     if not polygon:
         return detections
-    return [d for d in detections if contains(d.get("point"),polygon)]
+    return [d for d in detections if contains(d.get("point"),polygon) or heavy_contact(d,polygon)]
 
 
 @lru_cache(maxsize=4)

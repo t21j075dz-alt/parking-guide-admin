@@ -63,6 +63,8 @@ CLASS_ALIASES = {
     "people": "person",
     "motor": "motorcycle",
     "lorry": "truck", "heavy_truck": "truck", "トラック": "truck",
+    "large_truck":"truck", "box_truck":"truck", "cargo_truck":"truck", "semi_truck":"truck",
+    "minibus":"bus", "mini_bus":"bus", "school_bus":"bus", "tour_bus":"bus",
     "coach": "bus", "city_bus": "bus", "バス": "bus",
 }
 BLOCKING_NAMES = {
@@ -543,8 +545,19 @@ HEAVY_CLASSES = {"truck", "bus"}
 def model_classes(model):
     names = model.names
     labels = names.values() if isinstance(names, dict) else names
-    keys = (str(n).lower().strip().replace("-", "_") for n in labels)
+    keys = (str(n).lower().strip().replace("-", "_").replace(" ","_") for n in labels)
     return {CLASS_ALIASES.get(key, key) for key in keys}
+
+
+def review_weights(config, primary_classes):
+    # A car-only custom model cannot recover a bus even with a better crop.
+    primary = config.get("vehicle_model") or "yolo11n.pt"
+    for file in (Path(primary).with_name("yolo11s.pt"), Path("yolo11s.pt")):
+        if file.is_file():
+            return str(file)
+    if not HEAVY_CLASSES <= primary_classes or not ({"vehicle","car","van"} & primary_classes):
+        return "yolo11n.pt"
+    return primary
 
 
 def auxiliary_model(factory, config, missing):
@@ -616,7 +629,7 @@ def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0
         boxes.conf.cpu().tolist(), ids,
     ):
         raw_name = str(names[int(class_id)]).lower().strip().replace("-", "_")
-        name = CLASS_ALIASES.get(raw_name, raw_name)
+        name = CLASS_ALIASES.get(raw_name.replace(" ","_"), raw_name)
         if name not in allowed:
             continue
         # Ultralytics returns coordinates relative to its input image.
@@ -633,7 +646,7 @@ def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0
              min(1., max(0., y2 / height)))
             for fraction in (0.25, 0.5, 0.75)
         ]
-        output.append({"name": name, "point": point, "bottom_points": contact,
+        output.append({"name": name, "image_size": (width,height), "point": point, "bottom_points": contact,
                        "track_id": track_id, "confidence": float(score), "bbox": bbox})
     return output
 
@@ -755,7 +768,7 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
         imgsz=image_size, verbose=False,
     )
     vehicles = detector_boxes(results[0], width, height, VEHICLE_NAMES, offset)
-    # Only the bottom of the vehicle detection box decides stall location.
+    # Parking is determined later from calibrated zones and tracked observations.
     # Untrained Hough wheel-circle estimates are not executed.
     # 追跡器には低確信度の検出も渡すが、占有判定には最低限の信頼を求める。
     # 信頼度だけで車両候補を除外せず、明示した判定範囲の外だけ除外する。
@@ -842,6 +855,8 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
                 detection.get("demo_stopped") or detection.get("stationary")
                 or detection.get("zone_basis") == "ambiguous-sensor"):
             color, state_label = (175,175,175), "CHECK_ZONE"
+        if detection.get("review_only") and state_label != "PARKED":
+            color,state_label = (225,195,80),"REVIEW"
         cv2.rectangle(view, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         if is_obstacle and detection.get("name") == "person":
             track_label = ("P" + str(ident)
@@ -860,6 +875,9 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
                       "PEDESTRIAN":"歩行者","OBSTACLE":"障害物"}.get(state_label,"確認中")
         identity = f"番号{ident}" if ident is not None and track_label != "ID:CHECKING" else "番号確認中" if track_label else ""
         line = f"{kind} {identity} 信頼度 {value}"
+        if detection.get("review_only"):
+            line = f"{kind} 再検出 {value}"
+            state_text = "駐車中" if state_label=="PARKED" else "確認中"
         if state_text != kind:
             line += " " + state_text
         if detection.get("near_vehicle"):
@@ -881,9 +899,11 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
             if detection.get("demo_stopped"):
                 stop = "静止"
             reason = {"ambiguous-sensor":"候補競合・一部接触","no-sensor-contact":"センサー外"}.get(detection.get("zone_basis"))
-            if ident is None:
+            if detection.get("review_only"):
+                reason = "再検出" if reported else "区画未確定"
+            elif ident is None:
                 reason = "追跡待ち"
-            diagnostic = f"区画 {label}　{reason or stop}"
+            diagnostic = f"区画 {label}　{reason or stop}" if reported else (reason or "区画未確定")
             draw_text(diagnostic,(x1,min(height-3,max(text_y+18,y2+16))),.43,(245,210,80),1)
             # 車体底面方式に統一。ホイール推定点は表示しない。
 
@@ -893,8 +913,9 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     occupied = sum(status=="occupied" for status in statuses.values())
     uncertain = sum(status=="unknown" for status in statuses.values())
     draw_text(f"駐車中 {occupied}／{len(zones)}区画　未確認 {uncertain}　判定時刻 {stamp}　Q 終了", (12,height+24),.58)
-    verified = sum(1 for v in vehicle_detections if v.get("night_verified",True) and v.get("monitored",True))
-    draw_text(f"車両 {len(vehicle_detections)}台（確認済み {verified}台）　歩行者・障害物 {len(obstacles)}件",(12,height+48))
+    buses = sum(v.get("name")=="bus" for v in vehicle_detections)
+    trucks = sum(v.get("name")=="truck" for v in vehicle_detections)
+    draw_text(f"車両候補 {len(vehicle_detections)}台（バス {buses}台・トラック {trucks}台）　歩行者・障害物 {len(obstacles)}件",(12,height+48))
     draw_text("検出枠　青 走行　赤 駐車　橙 入出庫　白 歩行者　緑 二輪　灰 未確認",(12,height+71),.47)
     footer = "区画　緑 空き　橙 駐車中　赤 障害物　灰 未確認　" + (
         "輪郭追跡の試験中" if segmentation_tracking else "輪郭は表示のみ" if segmentation_preview
@@ -1117,7 +1138,9 @@ def main():
     if sensor_mode and config.get("small_object_mode","auto") == "auto":
         from stall_review import StallReview
         # Use an independent predictor. predict() on the tracked model changes its callbacks.
-        review = StallReview(zones, YOLO(config.get("vehicle_model","yolo11n.pt")),
+        weights = review_weights(config,primary_classes)
+        print(f"【拡大・大型車の再検出】{Path(weights).name}", flush=True)
+        review = StallReview(zones, YOLO(weights),
                              detection_area, inside, detector_boxes, float(config.get("confidence",.35))).background()
         print(f"【全区画の拡大判定】校正済み {len(zones)}区画",flush=True)
     missing_zones = [uid for uid in config.get("space_uids",[]) if uid not in zones]
@@ -1354,7 +1377,9 @@ def main():
                     blockers = [d for d in blockers if d.get("name") != "person"]
                     blockers.extend(d for d in detector_boxes(aux,w,h,{"person"})
                                     if d["confidence"] >= float(config.get("confidence",.35)))
-                extras = detector_boxes(aux, w, h, missing - {"person"})
+                # Re-check large vehicles even if the primary weights list these labels.
+                extras = detector_boxes(aux, w, h, (missing - {"person"}) | HEAVY_CLASSES)
+                extras = [d for d in extras if d["name"] in missing or d["confidence"] >= .35]
                 merge_auxiliary(vehicles, filter_detections(extras, detection_area),
                                 float(config.get("confidence", .35)))
                 if sensor_mode:
@@ -1497,8 +1522,9 @@ def main():
             annotated_frame = (draw_vehicle_contours(frame, vehicles)
                                if segmentation_model is not None else frame)
             annotated_frame = draw_gate(annotated_frame, gate, cv2)
+            visible = review.for_display(vehicles, statuses, track_now) if review else vehicles
             annotated = overlay(
-                annotated_frame, zones, statuses, vehicles, blockers,
+                annotated_frame, zones, statuses, visible, blockers,
                 phases, segmentation_preview=segmentation_model is not None,
                 segmentation_tracking=args.segmentation_tracking,
                 space_labels=config.get("space_labels"),

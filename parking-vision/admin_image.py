@@ -6,7 +6,7 @@ import numpy as np
 from ultralytics import YOLO
 from monitor import load_config, infer_frame, classify_spaces, overlay, DEFAULT_TRACKER
 from monitor import (model_classes, auxiliary_model, HEAVY_CLASSES, detector_boxes,
-                     merge_auxiliary, mark_vehicle_overlap)
+                     merge_auxiliary, mark_vehicle_overlap, review_weights, inside)
 from night_vision import inference_frame
 from detection_area import mask_frame, filter_detections
 from admin_vision_contract import write_preview
@@ -47,9 +47,16 @@ def main():
     # A single image cannot establish stationary vehicles or verify vacancy.
     result = {uid: ("unknown" if value in ("available", "occupied") else value)
               for uid, value in result.items()}
-    write_preview(Path(a.output), overlay(frame, cfg["space_zones"], result, vehicles, blockers, space_labels=cfg.get("space_labels"), detection_area=cfg.get("detection_area")), cv2)
+    visible = vehicles
+    if cfg.get("small_object_mode","auto")=="auto":
+        from stall_review import StallReview
+        review = StallReview(cfg["space_zones"], YOLO(review_weights(cfg,model_classes(vehicle))),
+                             cfg.get("detection_area"), inside, detector_boxes, confidence)
+        review.observe(review.scan(frame),0,vehicles,result)
+        visible = review.for_display(vehicles,result,0)
+    write_preview(Path(a.output), overlay(frame, cfg["space_zones"], result, visible, blockers, space_labels=cfg.get("space_labels"), detection_area=cfg.get("detection_area")), cv2)
     print("画像判定完了（停車・空きの確定なし、クラウド送信なし）")
-    print("検出車両候補:", len(vehicles), "障害物候補:", len(blockers))
+    print("検出車両候補:", len(visible), "障害物候補:", len(blockers))
     print(" / ".join(uid + "=" + value for uid, value in result.items()))
 
 if __name__ == "__main__":
