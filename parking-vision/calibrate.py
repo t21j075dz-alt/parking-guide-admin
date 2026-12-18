@@ -8,6 +8,7 @@
 異なっても一致する。駐車枠が見えなければ保存せず終了できる。
 """
 from __future__ import annotations
+from zone_labels import jp_title, jp_line
 
 import argparse
 import json
@@ -24,7 +25,7 @@ from zone_labels import fitted_label, short_label
 from detection_area import validate_area, validate_coverage, display_area
 
 
-WINDOW = "Parking space setup - LIVE camera / SPACE = freeze"
+WINDOW = "SlotEditor"
 
 
 def is_live_source(source):
@@ -56,11 +57,7 @@ def whiteout_ratio(frame):
 
 def labeled_line(image, label, position, scale=.58):
     """白飛びした背景でも文字が読めるよう、文字の縁を黒で表示する。"""
-    x, y = position
-    cv2.putText(image, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                scale, (0, 0, 0), 4, cv2.LINE_AA)
-    cv2.putText(image, label, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                scale, (255, 255, 255), 2, cv2.LINE_AA)
+    jp_line(image,label,position,round(scale*32))
 
 
 def edit_detection_area(camera, initial, raw_dimensions, live, config, path):
@@ -81,7 +78,7 @@ def edit_detection_area(camera, initial, raw_dimensions, live, config, path):
     frame=initial
     clicked=[]
     frozen=not live
-    window="Detection area - click boundary in order / Q save"
+    window="AreaEditor"
     print("【カメラ判定範囲】道路を含まないよう、駐車場の外周を順番にクリック（3〜64点）。")
     print("【Enter】範囲を確定、【Q】保存、【Backspace】1点戻す、【R】解除、【Esc】保存せず中止")
     print("全登録区画を範囲内に含めてください。範囲外は映像の暗い部分になります。")
@@ -92,6 +89,7 @@ def edit_detection_area(camera, initial, raw_dimensions, live, config, path):
             clicked.append([round(x/max(1,frame.shape[1]-1),5),round(y/max(1,frame.shape[0]-1),5)])
 
     cv2.namedWindow(window,cv2.WINDOW_AUTOSIZE)
+    jp_title(cv2,window,"カメラの判定範囲を設定")
     cv2.setMouseCallback(window,mark)
     while True:
         if live and not frozen:
@@ -114,9 +112,9 @@ def edit_detection_area(camera, initial, raw_dimensions, live, config, path):
             cv2.circle(view,p,5,(255,215,0),-1)
             labeled_line(view,str(n+1),(p[0]+8,p[1]-8),.45)
         view=cv2.copyMakeBorder(view,0,76,0,0,cv2.BORDER_CONSTANT,value=(24,24,24))
-        labeled_line(view,f"Detection area | draft: {len(clicked)} points | saved shape: {len(area)} points",(10,h+21),.53)
-        labeled_line(view,"Click boundary in order | Enter Apply | Q Save | Esc Cancel",(10,h+44),.49)
-        labeled_line(view,"Backspace Undo | R Remove boundary | SPACE Pause/Live",(10,h+66),.49)
+        jp_line(view,f"判定範囲　選択中 {len(clicked)}点 ／ 確定済み {len(area)}点　道路を除き、全区画を囲んでください",(10,h+22))
+        jp_line(view,"外周を順にクリック（3〜64点）　Enter 確定　Q 保存して終了　Esc 取消",(10,h+45),16)
+        jp_line(view,"Backspace 1点戻す　R 範囲を解除" + ("　スペース 静止・再開" if live else ""),(10,h+68),16)
         cv2.imshow(window,view)
         key=cv2.waitKey(30)&0xFF
         if key==27 or cv2.getWindowProperty(window,cv2.WND_PROP_VISIBLE)<1:
@@ -176,7 +174,7 @@ def main():
     names = [str(uid) for uid in config.get("space_uids", [])]
     space_labels = config.get("space_labels") or {}
     def display_label(uid):
-        return short_label(uid, space_labels)
+        return {"entry_zone":"入口","exit_zone":"出口","complete":"指定完了"}.get(uid,short_label(uid, space_labels))
     if not names:
         raise SystemExit("【中止】登録する駐車枠IDがありません")
 
@@ -205,12 +203,9 @@ def main():
 
     # ログは日本語で明示する。OpenCVのputTextは日本語に非対応。
     print("")
-    print("========== 外付けWebカメラ：駐車枠の設定 ==========")
-    print("【重要】この画面はライブ映像です。駐車枠をはっきり映してから登録してください。")
-    print("【P】USBカメラの詳細設定（DirectShow対応機のみ）")
-    print("【- / +】実際のカメラの露出を暗く/明るく（対応機種のみ）")
-    print("【A】自動露出に戻す（対応機種のみ）")
-    print("【Space】映像の静止/再開。映像をクリックすると自動で静止します。")
+    print("========== 駐車区画の設定 ==========")
+    if live:
+        print("【カメラ】スペースで静止・再開、クリックでも静止します。Pで詳細設定、−／＋で露出調整、Aで自動露出（対応機種のみ）。")
     print("【左クリック4回】四隅を登録（クリックの順番は自由） / 【Backspace】1点戻す / 【R】対象枠を削除")
     print("【Enter / S】次の区画 / 【E】入口範囲 / 【X】出口範囲")
     print("【Q】保存して終了 / 【Esc】今回の変更を保存せず終了")
@@ -254,6 +249,7 @@ def main():
             edit_detection_area(camera,frame,raw_dimensions,live,config,path)
             return
         cv2.namedWindow(WINDOW, cv2.WINDOW_AUTOSIZE)
+        jp_title(cv2,WINDOW,"駐車区画と出入口を登録")
         cv2.setMouseCallback(WINDOW, mark)
         while True:
             if live and not frozen:
@@ -287,19 +283,21 @@ def main():
 
             # 画面内を白い文字で埋めない。読みやすい黒い操作帯を下に設置。
             view = cv2.copyMakeBorder(view, 0, 104, 0, 0, cv2.BORDER_CONSTANT, value=(24, 24, 24))
-            state = "PAUSED" if frozen else "LIVE"
-            white = whiteout_ratio(frame)
-            alert = " WHITEOUT! Check exposure" if white > .25 else ""
-            exposure = "auto / unknown" if manual is None else str(manual)
-            cv2.putText(view, f"{state} | Zone: {display_label(current_name())} | corners: {len(clicked)}/4",
-                        (12, h + 27), cv2.FONT_HERSHEY_SIMPLEX, .68, (255, 255, 255), 2)
-            cv2.putText(view, f"Exposure: {exposure} | Bright white: {white*100:.0f}%{alert}",
-                        (12, h + 53), cv2.FONT_HERSHEY_SIMPLEX, .56,
-                        (0, 130, 255) if white > .25 else (185, 225, 190), 2)
-            cv2.putText(view, "SPACE Pause/Live  - Darker  + Brighter  P Camera settings  A Auto",
-                        (12, h + 76), cv2.FONT_HERSHEY_SIMPLEX, .51, (235, 235, 235), 1)
-            cv2.putText(view, "Click 4 corners | Q Save/Exit | ESC Cancel | Backspace Undo",
-                        (12, h + 96), cv2.FONT_HERSHEY_SIMPLEX, .50, (235, 235, 235), 1)
+            state = ("静止中" if frozen else "映像表示中") if live else "録画・画像"
+            target = display_label(current_name())
+            if phase == "spaces":
+                target = f"区画 {target}（{mode+1}／{len(names)}）"
+            guide = "指定完了　Qで保存してください" if phase == "complete" else f"{target}　四隅をクリック　{len(clicked)}／4点"
+            jp_line(view,f"{state}　{guide}",(12,h+26),21)
+            jp_line(view,"Backspace 1点戻す　R 対象を削除　Enter 次へ　E 入口　X 出口",(12,h+50),17)
+            jp_line(view,"Q 保存して終了　Esc 保存せずに終了" + ("　スペース 静止・再開" if live else ""),(12,h+74),17)
+            if live:
+                white = whiteout_ratio(frame)
+                exposure = "自動・不明" if manual is None else str(manual)
+                jp_line(view,f"露出 {exposure}　−／＋ 暗く・明るく　A 自動　P 詳細設定　白飛び {white:.0%}",
+                        (12,h+97),16,(0,145,255) if white>.25 else (185,225,190))
+            else:
+                jp_line(view,"4点を指定すると次へ進みます。変更を残すには最後にQを押してください。",(12,h+97),16)
             cv2.imshow(WINDOW, view)
 
             key = cv2.waitKey(30) & 0xFF

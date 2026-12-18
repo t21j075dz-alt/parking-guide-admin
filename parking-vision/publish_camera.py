@@ -1,4 +1,5 @@
 """USB camera photo publishing without a YOLO model or parking-space calibration."""
+from zone_labels import jp_show
 import argparse
 from getpass import getpass
 from pathlib import Path
@@ -21,9 +22,9 @@ def settings(camera, facility, public=False):
         return found.group(1)
     url, key = field("supabaseUrl"), field("publishableKey")
     if not re.fullmatch(r'https://[a-z0-9-]+\.supabase\.co', url):
-        raise ValueError("Expected the configured Supabase project HTTPS URL")
+        raise ValueError("Supabaseの設定済みプロジェクトのHTTPSアドレスを確認してください")
     if not facility.strip() or len(facility) > 100 or camera < 0:
-        raise ValueError("Invalid facility ID or camera number")
+        raise ValueError("施設IDまたはカメラ番号が正しくありません")
     return dict(facility_id=facility, camera_id=f"usb-camera-{camera}",
                 supabase_url=url, publishable_key=key,
                 camera_snapshots_enabled=True, public_snapshots_enabled=public)
@@ -36,9 +37,10 @@ def confirm_camera(cv2, camera):
         success, frame = camera.read()
         if not success:
             raise ValueError("カメラから映像を取得できません")
-        cv2.imshow("Confirm USB camera: Y = continue / Q = quit", frame)
+        jp_show(cv2,"publish_camera","カメラの映像を確認　Y 配信に進む　Q 中止", frame)
         key = cv2.waitKey(30) & 0xff
         if key in (ord("y"), ord("Y")):
+            cv2.destroyWindow("publish_camera")
             return
         if key in (ord("q"), ord("Q"), 27):
             raise ValueError("中止しました。写真は送信していません")
@@ -82,7 +84,7 @@ def main():
                     print(time.strftime("%H:%M:%S") + f" 写真送信成功 {frame.shape[1]}×{frame.shape[0]}")
             except (URLError, OSError, ValueError, KeyError) as exc:
                 print("写真送信失敗: " + (f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__) + "（接続・権限・JPEGの2MB上限を確認してください）")
-            cv2.imshow("USB camera publisher: Q = stop", frame)
+            jp_show(cv2,"Publisher","カメラ写真を配信中　Q 停止", frame)
             if cv2.waitKey(20) & 0xff in (ord("q"), ord("Q"), 27):
                 break
     finally:

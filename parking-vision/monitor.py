@@ -6,6 +6,7 @@
 ※ カメラ映像はノートPC内に分割録画します。クラウドには状態と匿名追跡情報のみ送ります。
 """
 from __future__ import annotations
+from zone_labels import jp_line, jp_show, OBJECT_NAMES
 
 import argparse
 from collections import defaultdict, deque
@@ -757,7 +758,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
     """YOLOの認識結果を、研究発表で見返せる映像に描画する。
 
     検出の囲み・クラス名・信頼度・追跡ID・駐車状態を必ず区別する。
-    OpenCVの文字機能は日本語非対応なので、英語ラベルと凡例を用いる。
+    ラベルと凡例には日本語フォントを使う。
     生のカメラ画像は変更せず、別の画像を返す。
     """
     import cv2
@@ -770,19 +771,16 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         display_area(frame,detection_area).copy(), 0, 98, 0, 0, cv2.BORDER_CONSTANT, value=(22, 25, 29)
     )
     labels = {
-        "available": ("AVAILABLE", (70, 195, 70)),
-        "occupied": ("OCCUPIED", (0, 155, 255)),
-        "blocked": ("BLOCKED", (65, 70, 235)),
-        "unknown": ("UNKNOWN", (195, 195, 195)),
+        "available": ("空き", (70, 195, 70)),
+        "occupied": ("駐車中", (0, 155, 255)),
+        "blocked": ("障害物", (65, 70, 235)),
+        "unknown": ("未確認", (195, 195, 195)),
     }
 
     def draw_text(message, pos, scale=.52, color=(255, 255, 255), thickness=1):
         x, y = int(pos[0]), int(pos[1])
         x, y = max(4, x), max(16, y)
-        cv2.putText(view, message, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    scale, (0, 0, 0), thickness + 3, cv2.LINE_AA)
-        cv2.putText(view, message, (x, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    scale, color, thickness, cv2.LINE_AA)
+        jp_line(view,message,(x,y),round(scale*32),color)
 
     occupied_labels = []
     dense = len(zones) > 12
@@ -832,52 +830,43 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
             track_label = ("V" + str(ident)) if ident is not None else ("RAW" + str(detection["ignored_raw_track_id"]) if detection.get("ignored_raw_track_id") is not None else "ID?")
         confidence = detection.get("confidence")
         value = f"{float(confidence):.2f}" if confidence is not None else "-"
-        detected_name = detection.get('name', 'object')
-        if unverified:
-            detected_name += "? (UNVERIFIED)"
-        line = f"{detected_name} {track_label} {value}"
+        name = detection.get("name")
+        kind = OBJECT_NAMES.get(name, "障害物" if is_obstacle else "車両")
+        state_text = {"DRIVING":"走行中","PARKED":"駐車中","PARKING IN":"入庫中","EXITING":"出庫中",
+                      "PARKING IN / CHECKING":"入庫確認中","UNVERIFIED":"未確認","TWO WHEEL":"二輪",
+                      "PEDESTRIAN":"歩行者","OBSTACLE":"障害物"}.get(state_label,"確認中")
+        identity = f"番号{ident}" if ident is not None and track_label != "ID:CHECKING" else "番号確認中" if track_label else ""
+        line = f"{kind} {identity} 信頼度 {value}"
+        if state_text != kind:
+            line += " " + state_text
         if detection.get("near_vehicle"):
-            line += " UNCERTAIN (near vehicle)"
-        line += " " + state_label
+            line += " 車両付近・未確認"
         if detection.get("id_mask_bridged"):
-            line += " MASK-ID-BRIDGE"
+            line += " 輪郭で追跡補完"
         if not is_obstacle and detection.get("monitored") is False:
-            line += " IGNORED: OUTSIDE CAMERA ZONES"
+            line += " 判定範囲外"
         elif not is_obstacle and detection.get("night_verified") is False:
-            line += " NIGHT: NO APPROACH EVIDENCE"
-        text_y = y1 - 7 if y1 >= 31 else min(height - 8, y2 + 17)
-        draw_text(line, (x1, text_y), .48, color, 2)
+            line += " 夜間・接近未確認"
+        text_y = y1 - 7 if y1 >= 31 else min(height - 28, y2 + 17)
+        draw_text(line, (x1, text_y), .48, (255,255,255), 2)
         if not is_obstacle:
-            zone_candidate = detection.get("zone_candidate")
-            phase_name = phases.get(int(ident), "") if ident is not None else ""
-            reported = zone_candidate or detection.get("zone_smoothed") or "?"
-            diagnostic = (f"ZONE {reported} ({detection.get('zone_basis', '?')}) "
-                          f"VOTES {detection.get('zone_votes', 0)} "
-                          f"STILL {int(bool(detection.get('stationary')))} "
-                          f"{phase_name.upper()}")
-            draw_text(diagnostic, (x1, min(height - 8, y2 + 16)),
-                      .43, (245, 210, 80), 1)
+            reported = detection.get("zone_candidate") or detection.get("zone_smoothed")
+            label = short_label(reported,space_labels) if reported else "未確定"
+            stop = "静止" if detection.get("stationary") else "静止未確認"
+            diagnostic = f"区画 {label}　判定票 {detection.get('zone_votes',0)}　{stop}"
+            draw_text(diagnostic,(x1,min(height-3,max(text_y+18,y2+16))),.43,(245,210,80),1)
             # 車体底面方式に統一。ホイール推定点は表示しない。
 
     # RECではなくYOLO ANALYSIS。推論が間に合わずコマを複製しても
     # 「毎フレーム新しい判定が走った」と誤解されないように時刻を固定。
     stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    draw_text(f"YOLO ANALYSIS AT {stamp}", (12, height + 25), .58, (255, 255, 255), 2)
-    draw_text(
-        f"VEHICLES VERIFIED: {sum(1 for v in vehicle_detections if v.get('night_verified', True) and v.get('monitored', True))}"
-        f" / DETECTED: {len(vehicle_detections)}   BLOCKERS: {len(obstacles)}"
-        "   BLUE=drive RED=parked ORANGE=in/out WHITE=person GREEN=2-wheel",
-        (12, height + 50), .48,
-    )
-    draw_text(
-        "SPACE: GREEN=available ORANGE=occupied RED=blocked GRAY=unknown",
-        (12, height + 72), .45,
-    )
-    footer = ("SEGMENTATION TRACK: MASK + BOX ZONE FUSION / DRY RUN"
-              if segmentation_tracking else
-              "SEGMENTATION MASK: VISUAL ONLY / PARKING STATE: ORIGINAL"
-              if segmentation_preview else
-              "ZONE = CAR BOTTOM FOOTPRINT / NO WHEEL-CIRCLE ESTIMATION")
+    draw_text(f"判定時刻 {stamp}　Q 終了", (12,height+24),.58)
+    verified = sum(1 for v in vehicle_detections if v.get("night_verified",True) and v.get("monitored",True))
+    draw_text(f"車両 {len(vehicle_detections)}台（確認済み {verified}台）　歩行者・障害物 {len(obstacles)}件",(12,height+48))
+    draw_text("検出枠　青 走行　赤 駐車　橙 入出庫　白 歩行者　緑 二輪　灰 未確認",(12,height+71),.47)
+    footer = "区画　緑 空き　橙 駐車中　赤 障害物　灰 未確認　" + (
+        "輪郭追跡の試験中" if segmentation_tracking else "輪郭は表示のみ" if segmentation_preview
+        else "センサー判定" if sensor_mode else "車体下部で判定")
     draw_text(footer, (12, height + 91), .40, (180, 185, 190))
     # Keep the timing warning in the PowerShell log; repeated video frames
     # still carry the same YOLO ANALYSIS timestamp.
@@ -1555,9 +1544,8 @@ def main():
                                    interpolation=cv2.INTER_AREA)
                         if (shown_w, shown_h) != (annotated.shape[1], annotated.shape[0])
                         else annotated)
-                cv2.imshow("Recorded video YOLO demo (q to stop)" if video_mode else
-                           "Parking camera (q to quit)", view)
-                if cv2.waitKey(1) & 0xFF == ord("q"):
+                jp_show(cv2,"ParkingMonitor","録画の判定　Q 終了" if video_mode else "カメラの判定　Q 終了",view)
+                if cv2.waitKey(1) & 0xFF in (ord("q"),ord("Q")):
                     break
     finally:
         # 再生可能なMP4にするため、停止時には両方のライターを閉じる。

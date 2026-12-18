@@ -8,6 +8,7 @@
   ただしカメラから取得できなかった瞬間の映像は復元できない。
 """
 from __future__ import annotations
+from zone_labels import jp_line
 
 import csv
 from datetime import datetime, timedelta
@@ -224,10 +225,7 @@ class RecordingCamera:
             frame_time = self._next_write + index / self.fps
             shown_at = self._wall_start + timedelta(seconds=frame_time - self._started)
             timestamp = shown_at.strftime("%Y-%m-%d %H:%M:%S")
-            self.cv2.putText(
-                view, "REC " + timestamp, (12, 28),
-                self.cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2
-            )
+            jp_line(view,"録画 "+timestamp,(12,28),20)
             self._writer.write(view)
 
         self._next_write += due / self.fps

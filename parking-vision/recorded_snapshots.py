@@ -4,6 +4,7 @@
 最新の縮小画像1枚だけを更新する。動画原本・音声は送信しない。
 """
 from __future__ import annotations
+from zone_labels import jp_line
 
 import base64
 from datetime import datetime, timezone
@@ -42,10 +43,8 @@ class RecordedSnapshotPublisher:
                             interpolation=cv2.INTER_AREA) if target_width < width else frame.copy()
         output_height, output_width = scaled.shape[:2]
         cv2.rectangle(scaled, (0, 0), (output_width, 58), (12, 18, 96), -1)
-        cv2.putText(scaled, "RECORDED VIDEO / NOT LIVE", (12, 25),
-                    cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2, cv2.LINE_AA)
-        cv2.putText(scaled, f"LOOP {cycle} / {elapsed:.1f} sec", (12, 48),
-                    cv2.FONT_HERSHEY_SIMPLEX, .52, (255, 255, 255), 1, cv2.LINE_AA)
+        jp_line(scaled,"録画映像（現在の状況ではありません）",(12,25),19)
+        jp_line(scaled,f"{cycle}周目　{elapsed:.1f}秒",(12,49),17)
         ok, jpeg = cv2.imencode(".jpg", scaled, [cv2.IMWRITE_JPEG_QUALITY, 72])
         if not ok or jpeg.nbytes > 1_500_000:
             raise ValueError("録画写真の圧縮に失敗しました")

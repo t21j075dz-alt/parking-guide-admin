@@ -10,6 +10,7 @@ r"""録画した駐車場動画を安全に分析する（Supabaseには一切�
   python analyze_video.py --video "C:\parking\test_house1.mp4" --config config.json
 """
 from __future__ import annotations
+from zone_labels import jp_show
 
 import argparse
 from collections import Counter
@@ -232,8 +233,8 @@ def analyze(args) -> Path:
                                 raise ValueError("判定結果の動画を書き込めません。--save-video を外してください")
                         video_writer.write(frame)
                     if args.preview:
-                        cv2.imshow("Parking research video (q: stop)", frame)
-                        if cv2.waitKey(1) & 0xFF == ord("q"):
+                        jp_show(cv2,"analyze_video","動画の判定　Q 終了", frame)
+                        if cv2.waitKey(1) & 0xFF in (ord("q"),ord("Q")):
                             print("途中で確認を終了しました。処理した範囲だけ記録します。")
                             break
                 if frames % 150 == 0:

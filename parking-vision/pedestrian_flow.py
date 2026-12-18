@@ -2,6 +2,7 @@
 A finite directed segment plus two stable sides is required; appearance/disappearance
 is not an entry or exit. Recorded replays never write live totals.
 """
+from zone_labels import jp_line
 from datetime import datetime, timedelta, timezone
 from math import hypot, isfinite
 from pathlib import Path
@@ -191,5 +192,5 @@ def draw_gate(frame,gate,cv2):
     middle=((a[0]+b[0])//2,(a[1]+b[1])//2)
     cv2.line(frame,a,b,(255,255,255),3,cv2.LINE_AA)
     cv2.arrowedLine(frame,middle,inner,(255,255,255),2,cv2.LINE_AA)
-    cv2.putText(frame,"IN",inner,cv2.FONT_HERSHEY_SIMPLEX,.65,(255,255,255),2,cv2.LINE_AA)
+    jp_line(frame,"内側",inner,19)
     return frame

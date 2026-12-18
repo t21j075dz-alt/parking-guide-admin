@@ -320,6 +320,8 @@ EV充電|EV charging
 大型車・貨物車|Trucks and large vehicles
 バス・キャンピングカー|Buses and RVs
 二輪車・自転車|Motorcycles and bicycles
+画面表示・読み上げ文（英語・任意）|English announcement (optional)
+現地で確認した内容の英訳を入力してください|Enter a verified English translation
 配慮・優先|Accessible and priority
 充電|Charging
 契約・利用者限定|Reserved and restricted

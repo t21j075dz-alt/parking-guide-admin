@@ -22,7 +22,7 @@
     '<label>注意の種類<select id="traffic-type"></select></label>' +
     '<label>案内するタイミング<select id="traffic-stage"><option value="approach">施設に近づくとき</option><option value="onsite">駐車場内</option></select></label>' +
     '<label>画面表示・読み上げ文（日本語）<textarea id="traffic-message" maxlength="160" rows="3" placeholder="短く、運転中にもわかる文章"></textarea></label>' +
-    '<label>English announcement (optional)<textarea id="traffic-message-en" maxlength="160" rows="3" placeholder="Use a verified English translation; do not guess traffic restrictions"></textarea></label>' +
+    '<label>画面表示・読み上げ文（英語・任意）<textarea id="traffic-message-en" maxlength="160" rows="3" placeholder="現地で確認した内容の英訳を入力してください"></textarea></label>' +
     '<label><input type="checkbox" id="traffic-message-en-verified"> 英語の文面を原文と照合済み（読み上げに使用）</label>' +
     '<label><input type="checkbox" id="traffic-verified"> 現地の標識・店舗案内を確認済み（利用者に公開）</label>' +
     '<label><input type="checkbox" id="traffic-enabled" checked> この注意事項を有効にする</label>' +

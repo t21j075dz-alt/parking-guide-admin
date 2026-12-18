@@ -6,6 +6,7 @@
 各区画を重ねて人が確認する。実カメラやクラウドには触れない。
 """
 from __future__ import annotations
+from zone_labels import jp_title, jp_line
 
 import argparse
 from copy import deepcopy
@@ -149,8 +150,11 @@ def verify_samples(video, zones, dimensions, approve=None, space_labels=None, de
                 if not approve(view, f"日光録画：フレーム {index+1}/{count} の区画位置を確認してください"):
                     raise ValueError("位置合わせ確認を中止しました")
                 continue
-            window=f"Nikko recorded video / frame {index+1}/{count} / S approve Q cancel"
+            window="NikkoAlignment"
             cv2.namedWindow(window,cv2.WINDOW_NORMAL)
+            jp_title(cv2,window,"道の駅日光　録画の位置合わせ")
+            view[-26:]=0
+            jp_line(view,f"画像 {index+1}／{count}　区画の位置が一致すれば S　中止 Q",(12,view.shape[0]-6))
             cv2.resizeWindow(window,1280,800)
             try:
                 while True:

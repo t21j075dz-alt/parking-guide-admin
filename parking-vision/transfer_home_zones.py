@@ -11,6 +11,7 @@
   *デスクトップ側* の値に更新する。秘密鍵・映像は転送しない。
 """
 from __future__ import annotations
+from zone_labels import jp_title, jp_line
 
 import argparse
 from copy import deepcopy
@@ -302,10 +303,7 @@ def _draw_overlay(frame, settings):
         x, y = points[0]
         text = f"{number} / {uid}"
         pos = (max(8, min(width - 190, x + 7)), max(25, min(height - 8, y + 28)))
-        cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX,
-                    .72, (0, 0, 0), 5, cv2.LINE_AA)
-        cv2.putText(view, text, pos, cv2.FONT_HERSHEY_SIMPLEX,
-                    .72, (40, 255, 225), 2, cv2.LINE_AA)
+        jp_line(view,f"区画 {number}",pos,22,(40,255,225))
     return view
 
 
@@ -316,38 +314,11 @@ def _make_panel():
     from select_external_camera import PREVIEW_HEIGHT, PREVIEW_WIDTH
 
     panel = np.full((PREVIEW_HEIGHT, PREVIEW_WIDTH, 3), (23, 26, 29), dtype=np.uint8)
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-
-        fonts = (Path(r"C:\Windows\Fonts\meiryo.ttc"),
-                 Path(r"C:\Windows\Fonts\YuGothM.ttc"),
-                 Path(r"C:\Windows\Fonts\msgothic.ttc"))
-        found = next((p for p in fonts if p.is_file()), None)
-        if found is None:
-            raise OSError("日本語フォントなし")
-        title = ImageFont.truetype(str(found), 29)
-        detail = ImageFont.truetype(str(found), 22)
-        rgb = Image.fromarray(cv2.cvtColor(panel, cv2.COLOR_BGR2RGB))
-        d = ImageDraw.Draw(rgb)
-        d.text((22, 14), "ノートPCの6区画と、現在のカメラ映像を照合",
-               font=title, fill=(255, 255, 255))
-        d.text((22, 66), "黄色い線が実際の駐車枠の四隅に一致するか確認",
-               font=detail, fill=(180, 222, 250))
-        d.text((22, 614), "[ S ] 全6区画が一致　　[ Q ] 中止（変更なし）",
-               font=title, fill=(255, 255, 255))
-        d.text((22, 680), "一致しなければ保存せず、カメラ位置か区画を再調整します",
-               font=detail, fill=(200, 205, 215))
-        return cv2.cvtColor(np.asarray(rgb), cv2.COLOR_RGB2BGR)
-    except (ImportError, OSError):
-        for text, y, scale in (
-            ("COMPARE ALL SIX PARKING ZONES", 43, .9),
-            ("Yellow polygons MUST match the actual parking spaces.", 84, .62),
-            ("S = ALL SIX MATCH    Q = CANCEL WITHOUT SAVING", 649, .70),
-            ("If mismatched, recalibrate the camera or parking polygons.", 694, .60),
-        ):
-            cv2.putText(panel, text, (18, y), cv2.FONT_HERSHEY_SIMPLEX,
-                        scale, (245, 245, 245), 2, cv2.LINE_AA)
-        return panel
+    jp_line(panel,"自宅の6区画と現在のカメラ映像を照合",(22,46),29)
+    jp_line(panel,"黄色い線が実際の駐車枠の四隅に一致するか確認してください",(22,90),22)
+    jp_line(panel,"S 全6区画が一致　Q 保存せず中止",(22,650),28)
+    jp_line(panel,"一致しない場合は中止して、カメラの位置か区画を再調整してください",(22,703),20)
+    return panel
 
 
 def camera_alignment_preview(camera, settings):
@@ -356,9 +327,10 @@ def camera_alignment_preview(camera, settings):
         PREVIEW_HEIGHT, PREVIEW_WIDTH, render_preview_frame,
     )
 
-    window = "Parking zone transfer - S=all correct / Q=cancel"
+    window = "ZoneTransfer"
     panel = _make_panel()
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    jp_title(cv2,window,"自宅の区画を引き継ぐ")
     cv2.resizeWindow(window, PREVIEW_WIDTH, PREVIEW_HEIGHT)
     try:
         while True:

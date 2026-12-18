@@ -5,6 +5,7 @@
 USBカメラのconfig.jsonや区画位置は絶対に上書きしない。
 画像はインターネットに送らない。映像そのものも保存しない。
 """
+from zone_labels import jp_show
 import argparse
 from datetime import datetime
 import json
@@ -69,7 +70,7 @@ def pick_camera(cv2, index, backend):
             width, height = fit_preview_dimensions(image.shape[1], image.shape[0], 1150, 720)
             shown = (cv2.resize(image, (width, height), interpolation=cv2.INTER_AREA)
                      if (width, height) != (image.shape[1], image.shape[0]) else image)
-            cv2.imshow("Camo camera verification - Q to close", shown)
+            jp_show(cv2,"setup_camo","Camoの映像を確認　Q 閉じる", shown)
             if (cv2.waitKey(30) & 0xFF) in (ord("q"), ord("Q"), 27):
                 break
             ok, new_image = cap.read()

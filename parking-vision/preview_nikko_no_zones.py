@@ -6,6 +6,7 @@
 追跡IDのみ確認。区画の満空判定、Supabase通信、設定の書換えはしない。
 """
 from __future__ import annotations
+from zone_labels import jp_line, jp_show, OBJECT_NAMES
 
 import argparse
 from collections import Counter
@@ -147,7 +148,7 @@ def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2):
         cv2.rectangle(canvas, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         confidence = item.get("confidence", 0)
         track = item.get("track_id")
-        label = f"{item.get('name', 'object')} {float(confidence):.2f}"
+        label = f"{OBJECT_NAMES.get(item.get('name'),'障害物')} {float(confidence):.2f}"
         if track is not None:
             label += f" ID:{track}"
         (text_w, text_h), baseline = cv2.getTextSize(
@@ -155,17 +156,11 @@ def draw_preview(frame, vehicles, blockers, frame_seconds, cycle, cv2):
         top = max(0, y1 - text_h - 8)
         right = min(width - 1, x1 + text_w + 8)
         cv2.rectangle(canvas, (x1, top), (right, top + text_h + 8), color, -1)
-        cv2.putText(canvas, label, (x1 + 4, top + text_h + 3),
-                    cv2.FONT_HERSHEY_SIMPLEX, .48, (10, 19, 28), 1, cv2.LINE_AA)
-
+        jp_line(canvas,label,(x1+4,top+text_h+4),15)
     counts = count_frame(vehicles, blockers)
-    summary = ("VEHICLES {vehicles} | BIKES {bikes} | PEOPLE {people} | OTHER {obstacles}"
-               .format(**counts))
-    cv2.putText(canvas, summary, (12, height + 28),
-                cv2.FONT_HERSHEY_SIMPLEX, .65, (255, 255, 255), 2, cv2.LINE_AA)
-    cv2.putText(canvas, f"RECORDING / NOT LIVE | NO PARKING ZONES | "
-                f"TIME {frame_seconds:.1f}s | LOOP {cycle}", (12, height + 57),
-                cv2.FONT_HERSHEY_SIMPLEX, .52, (205, 210, 220), 1, cv2.LINE_AA)
+    summary = "車両 {vehicles}台　二輪 {bikes}台　歩行者 {people}人　その他 {obstacles}件".format(**counts)
+    jp_line(canvas,summary,(12,height+27),20)
+    jp_line(canvas,f"録画・区画判定なし　{frame_seconds:.1f}秒　{cycle}周目　スペース 一時停止・再開　S 画像保存　Q 終了",(12,height+60))
     return canvas
 
 
@@ -316,7 +311,7 @@ def run(args):
                 max_width = min(1400, last.shape[1])
                 window_size = (max_width, round(last.shape[0] * max_width / last.shape[1]))
                 preview = cv2.resize(last, window_size) if max_width < last.shape[1] else last
-                cv2.imshow("Nikko YOLO - detections ONLY (Q quit, SPACE pause, S capture)", preview)
+                jp_show(cv2,"NikkoPreview","道の駅日光　録画の検出結果",preview)
                 key = cv2.waitKey(0 if pause else 1) & 0xFF
                 if key in (ord("q"), ord("Q"), 27):
                     break

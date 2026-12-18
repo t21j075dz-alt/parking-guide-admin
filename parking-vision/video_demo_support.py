@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """録画実演と通常の実カメラ運用を分離する安全装置。"""
 from __future__ import annotations
+from zone_labels import jp_title, jp_line
 
 from urllib import parse, request
 
@@ -50,10 +51,9 @@ def parse_verified_empty(value, zones):
 def draw_demo_watermark(view, cv2, elapsed):
     """Persistent disclaimer on annotated output, including recorded MP4."""
     view = view.copy()
-    text = f"RECORDED VIDEO DEMO / NOT LIVE / {elapsed:.1f}s"
+    text = f"録画映像（現在の状況ではありません）　{elapsed:.1f}秒"
     cv2.rectangle(view, (0, 0), (min(view.shape[1], 940), 46), (5, 20, 98), -1)
-    cv2.putText(view, text, (12, 32), cv2.FONT_HERSHEY_SIMPLEX,
-                .68, (255, 255, 255), 2, cv2.LINE_AA)
+    jp_line(view,text,(12,34),21)
     return view
 
 
@@ -64,8 +64,11 @@ def verify_overlay_with_operator(frame, zones, cv2, space_labels=None, detection
     view = overlay(frame, zones,
                    {uid: "unknown" for uid in zones}, [], [], space_labels=space_labels,detection_area=detection_area)
     view = draw_demo_watermark(view, cv2, 0)
-    window = f"RECORDED VIDEO - check {len(zones)} zones (S=OK Q=cancel)"
+    window = "RecordingCheck"
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    jp_title(cv2,window,"録画と駐車区画の位置を確認")
+    view[-26:]=0
+    jp_line(view,f"全{len(zones)}区画の線を確認　S 一致していれば開始　Q 中止",(12,view.shape[0]-6),18)
     cv2.resizeWindow(window, 1180, 780)
     print("【目視確認】これは過去の録画です。"+str(len(zones))+"区画の線が映像と一致しているか確認してください。")
     print("映像のウィンドウで S=一致 / Q=中止。ずれているときはSを押さないでください。")
@@ -82,14 +85,6 @@ def verify_overlay_with_operator(frame, zones, cv2, space_labels=None, detection
 
 
 def draw_demo_phase_labels(view, cv2, zones, phases, space_labels=None):
-    """Show intuitive Japanese labels in recorded-demo frames.
-
-    OpenCV's default font cannot draw Japanese. Windows fonts + Pillow
-    are preferred; a readable English fallback remains for other OSes.
-    """
-    from pathlib import Path
-    import numpy as np
-
     from recorded_parking_states import DISPLAY_PHASES
     view = view.copy()
     height, width = view.shape[:2]
@@ -99,10 +94,8 @@ def draw_demo_phase_labels(view, cv2, zones, phases, space_labels=None):
         counts = Counter((phases or {}).values())
         view = cv2.copyMakeBorder(view,0,34,0,0,cv2.BORDER_CONSTANT,value=(22,25,29))
         occupied = sum(counts.get(name,0) for name in ("parking_in","stopped","exiting"))
-        line = (f"RECORDED SPACES {len(zones)} | FREE {counts.get('available',0)}"
-                f" | OCCUPIED {occupied} | CHECKING {counts.get('unknown',0)}")
-        cv2.putText(view,line,(12,view.shape[0]-10),cv2.FONT_HERSHEY_SIMPLEX,
-                    .53,(255,255,255),1,cv2.LINE_AA)
+        line = f"録画 {len(zones)}区画　空き {counts['available']}　使用中 {occupied}　確認中 {counts['unknown']}"
+        jp_line(view,line,(12,view.shape[0]-8))
         return view
     space_labels = space_labels or {}
     placements = []
@@ -112,37 +105,11 @@ def draw_demo_phase_labels(view, cv2, zones, phases, space_labels=None):
         px = max(8, min(width - 265, int(width * x)))
         py = max(46, min(height - 33, int(height * y) + 49))
         placements.append((uid, phase, px, py))
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-
-        fonts = [Path(r"C:\Windows\Fonts\meiryo.ttc"),
-                 Path(r"C:\Windows\Fonts\YuGothM.ttc"),
-                 Path(r"C:\Windows\Fonts\msgothic.ttc")]
-        font_path = next((p for p in fonts if p.is_file()), None)
-        if font_path is None:
-            raise OSError("Japanese font unavailable")
-        font = ImageFont.truetype(str(font_path), 21)
-        canvas = Image.fromarray(cv2.cvtColor(view, cv2.COLOR_BGR2RGB))
-        painter = ImageDraw.Draw(canvas)
-        for uid, phase, px, py in placements:
-            label = f"{space_labels.get(uid, uid)}: {DISPLAY_PHASES.get(phase, '確認中')}"
-            area = painter.textbbox((px+5, py+2), label, font=font)
-            painter.rectangle((px, py, min(width-1, area[2]+9),
-                               min(height-1, area[3]+6)), fill=(22, 30, 42))
-            painter.text((px+5, py+2), label, font=font, fill=(255, 255, 255))
-        return cv2.cvtColor(np.asarray(canvas), cv2.COLOR_RGB2BGR)
-    except (ImportError, OSError, ValueError):
-        english = {
-            "available": "FREE", "parking_in": "PARKING IN",
-            "stopped": "STOPPED", "exiting": "EXITING", "unknown": "CHECKING"
-        }
-        for uid, phase, px, py in placements:
-            label = f"{space_labels.get(uid, uid)}: {english.get(phase, 'CHECKING')}"
-            cv2.rectangle(view, (px, py-24), (min(width-1, px+260), py+8),
-                          (22, 30, 42), -1)
-            cv2.putText(view, label, (px+5, py), cv2.FONT_HERSHEY_SIMPLEX,
-                        .57, (255, 255, 255), 2, cv2.LINE_AA)
-        return view
+    from zone_labels import short_label
+    for uid, phase, px, py in placements:
+        label = f"{short_label(uid,space_labels)}　{DISPLAY_PHASES.get(phase,'確認中')}"
+        jp_line(view,label,(px+5,py),21)
+    return view
 
 
 def demo_status_rows(config, statuses, timestamp, phases=None):

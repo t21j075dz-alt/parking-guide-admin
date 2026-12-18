@@ -5,6 +5,7 @@
 Windowsではカメラ番号が0とは限らず、USBの差し直しでも変わる。
 利用者が実際の映像を見て外付けと確認しない限り選択を保存しない。
 """
+from zone_labels import jp_title, jp_line
 import argparse
 from datetime import datetime
 import json
@@ -28,47 +29,11 @@ def _prepare_preview_text(number, backend):
 
     panel = np.empty((PREVIEW_HEIGHT, PREVIEW_WIDTH, 3), dtype=np.uint8)
     panel[:] = (26, 28, 32)
-    # OpenCV Hersheyフォントは日本語非対応。PillowとWindowsの日本語
-    # フォントを使い、失敗したら読める英語で表示する。
-    try:
-        from PIL import Image, ImageDraw, ImageFont
-
-        windows_fonts = [
-            Path(r"C:\Windows\Fonts\meiryo.ttc"),
-            Path(r"C:\Windows\Fonts\YuGothM.ttc"),
-            Path(r"C:\Windows\Fonts\msgothic.ttc"),
-        ]
-        font_path = next((p for p in windows_fonts if p.is_file()), None)
-        if not font_path:
-            raise FileNotFoundError("日本語フォントがありません")
-
-        title_font = ImageFont.truetype(str(font_path), 29)
-        main_font = ImageFont.truetype(str(font_path), 25)
-        small_font = ImageFont.truetype(str(font_path), 20)
-        canvas = Image.fromarray(cv2.cvtColor(panel, cv2.COLOR_BGR2RGB))
-        painter = ImageDraw.Draw(canvas)
-        painter.text((22, 12), "外付けUSBカメラの映像を確認してください",
-                     font=title_font, fill=(252, 252, 255))
-        painter.text((22, 58), f"カメラ番号：{number}　　接続方式：{backend}",
-                     font=main_font, fill=(170, 214, 244))
-        painter.text((22, 615), "[ S ] 正しいカメラ　　[ N ] 別のカメラ　　[ Q ] 中止",
-                     font=main_font, fill=(255, 255, 255))
-        painter.text((22, 678), "Sキーで確認後、PowerShell画面で「外付け」と入力します",
-                     font=small_font, fill=(188, 197, 209))
-        return cv2.cvtColor(np.asarray(canvas), cv2.COLOR_RGB2BGR)
-    except (ImportError, OSError, ValueError):
-        # 日本語フォントやPillowがないPCでも操作を止めない。
-        instructions = [
-            "CHECK YOUR EXTERNAL USB CAMERA",
-            f"Camera {number} / Backend {backend}",
-            "S = CONFIRM   N = OTHER CAMERA   Q = QUIT",
-            "After S, return to PowerShell and type the requested confirmation.",
-        ]
-        for label, y, size in zip(instructions, (39, 83, 645, 699),
-                                  (0.90, 0.75, 0.85, 0.56)):
-            cv2.putText(panel, label, (22, y), cv2.FONT_HERSHEY_SIMPLEX,
-                        size, (242, 245, 249), 2, cv2.LINE_AA)
-        return panel
+    jp_line(panel,"外付けUSBカメラの映像を確認してください",(22,46),29)
+    jp_line(panel,f"カメラ番号 {number}　接続方式 {backend}",(22,87),24)
+    jp_line(panel,"S このカメラで決定　N 別のカメラ　Q 中止",(22,645),25)
+    jp_line(panel,"決定後はPowerShellで「外付け」と入力してください",(22,703),20)
+    return panel
 
 
 def render_preview_frame(image, panel):
@@ -96,8 +61,9 @@ def render_preview_frame(image, panel):
 
 def preview(camera, number="?", backend="auto"):
     """大きな日本語表示でS=確認、N=別カメラ、Q=中止。"""
-    name = "Parking Camera Check (S=OK / N=Next / Q=Quit)"
+    name = "CameraCheck"
     cv2.namedWindow(name, cv2.WINDOW_NORMAL)
+    jp_title(cv2,name,"外付けカメラを確認")
     cv2.resizeWindow(name, PREVIEW_WIDTH, PREVIEW_HEIGHT)
     panel = _prepare_preview_text(number, backend)
     print(f"【確認画面】カメラ番号 {number} / 接続方式 {backend}")

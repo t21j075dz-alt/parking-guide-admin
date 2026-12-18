@@ -7,6 +7,7 @@ SPACEで静止 → Vで承認すると、取込用の検証記録JSONのみ作�
 録画動画(--video)はプレビュー専用であり、実カメラ確認の代用にしない。
 """
 from __future__ import annotations
+from zone_labels import jp_line, jp_show
 
 import argparse
 from datetime import datetime, timezone
@@ -59,10 +60,7 @@ def preview_frame(frame, zones, cv2):
         cx, cy = [int(round(sum(point[axis] for point in pts) / len(pts)))
                   for axis in range(2)]
         number = uid.removeprefix("space_").lstrip("0") or uid
-        cv2.putText(view, "SPACE " + number, (max(0, cx - 35), max(18, cy)),
-                    cv2.FONT_HERSHEY_SIMPLEX, .52, (8, 35, 15), 3, cv2.LINE_AA)
-        cv2.putText(view, "SPACE " + number, (max(0, cx - 35), max(18, cy)),
-                    cv2.FONT_HERSHEY_SIMPLEX, .52, (255, 255, 255), 1, cv2.LINE_AA)
+        jp_line(view,"区画 "+number,(max(0,cx-35),max(18,cy)),17)
     return view
 
 
@@ -132,7 +130,7 @@ def main(argv=None):
     print("【操作】SPACE: 静止・再生 / V: 静止したカメラ画像を確認して記録 / Q・Esc: 終了")
     if args.video:
         print("【録画モード】映像の確認だけです。承認記録は作成できません。")
-    window="Parking map -> live camera alignment / SPACE pause / V confirm"
+    window="AlignmentCheck"
     frozen=False
     raw=None
     try:
@@ -152,10 +150,11 @@ def main(argv=None):
             if (display_width,display_height)!=(frame_width,frame_height):
                 display=cv2.resize(display,(display_width,display_height),
                                    interpolation=cv2.INTER_AREA)
-            cv2.putText(display, "PAUSED - check EVERY parking space" if frozen
-                        else "LIVE - SPACE to pause", (12, 26),
-                        cv2.FONT_HERSHEY_SIMPLEX, .65, (255,255,255), 2, cv2.LINE_AA)
-            cv2.imshow(window, display)
+            hint = "静止中　全区画を確認" if frozen else "スペースで静止"
+            if frozen and not args.video:
+                hint += "　V 確認を記録"
+            jp_line(display,hint + "　Q 終了",(12,28),20)
+            jp_show(cv2,window,"駐車場マップの位置合わせ",display)
             key=cv2.waitKey(30) & 0xFF
             if key in (27,ord("q"),ord("Q")):
                 print("【終了】位置合わせの設定は変更していません。")

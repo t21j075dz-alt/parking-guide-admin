@@ -14,13 +14,13 @@ def select_tracker(choice, configured, *, package_dir=None):
     if choice == "bytetrack":
         return "bytetrack.yaml"
     if choice != "tracktrack":
-        raise ValueError("Unknown tracker: " + str(choice))
+        raise ValueError("未対応の追跡方式です。" + str(choice))
     if package_dir is None:
         import ultralytics
         package_dir = Path(ultralytics.__file__).resolve().parent
     yaml = Path(package_dir) / "cfg" / "trackers" / "tracktrack.yaml"
     if not yaml.is_file():
-        raise ValueError("TrackTrack is not installed in this Ultralytics environment. "
-                         "Check the research venv and requirements.txt (8.4.178). "
-                         "No automatic fallback to another tracker.")
+        raise ValueError("この環境にはTrackTrackがありません。"
+                         "研究用の仮想環境とrequirements.txt（8.4.178）を確認してください。"
+                         "他の追跡方式には自動で切り替わりません。")
     return str(yaml.resolve())

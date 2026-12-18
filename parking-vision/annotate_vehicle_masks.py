@@ -10,6 +10,7 @@ N skips the image and leaves it UNLABELED; the dataset builder then rejects it.
 All four supported categories retain their COCO class IDs.
 """
 from __future__ import annotations
+from zone_labels import jp_title, jp_line, OBJECT_NAMES
 
 import argparse
 from pathlib import Path
@@ -55,8 +56,9 @@ def annotate_folder(folder):
     labels_dir.mkdir(exist_ok=True)
     chosen = 2  # 1=car, 2=motorcycle, 3=bus, 4=truck keys (COCO IDs differ)
     legend = {ord("1"): 2, ord("2"): 3, ord("3"): 5, ord("4"): 7}
-    window = "Vehicle polygon annotation (LOCAL)"
+    window = "VehicleEditor"
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
+    jp_title(cv2,window,"車体の輪郭を登録　S 保存　N 保留　Q 終了")
 
     for index, image_file in enumerate(images, 1):
         image = cv2.imread(str(image_file))
@@ -90,8 +92,7 @@ def annotate_folder(folder):
                     vertices = np.asarray(polygon, dtype=np.int32)
                     cv2.polylines(view, [vertices], True, (0,230,255), 2, cv2.LINE_AA)
                     centroid = tuple(vertices.mean(axis=0).astype(int))
-                    cv2.putText(view, TARGET_CLASSES[class_id], centroid,
-                                cv2.FONT_HERSHEY_SIMPLEX, .6, (255,255,255), 2)
+                    jp_line(view,OBJECT_NAMES.get(TARGET_CLASSES[class_id],"車両"),centroid)
             for x, y in current:
                 cv2.circle(view, (x,y), 4, (255,0,255), -1)
             if len(current) > 1:
@@ -100,10 +101,8 @@ def annotate_folder(folder):
                               False, (255,0,255), 2, cv2.LINE_AA)
             shown = cv2.resize(view, (view_w, view_h))
             cv2.rectangle(shown, (0,0), (view_w, 51), (0,0,0), -1)
-            cv2.putText(shown, f"{index}/{len(images)}  class={TARGET_CLASSES[chosen]}  polygons={len(stored)}",
-                        (8,19), cv2.FONT_HERSHEY_SIMPLEX, .48,(255,255,255),1)
-            cv2.putText(shown, "1 car  2 motorcycle  3 bus  4 truck   ENTER close   U undo   R delete",
-                        (8,38), cv2.FONT_HERSHEY_SIMPLEX, .40,(255,255,255),1)
+            jp_line(shown,f"{index}／{len(images)}　{OBJECT_NAMES.get(TARGET_CLASSES[chosen],'車両')}　輪郭 {len(stored)}件　S 保存　N 保留　Q 終了",(8,22),16)
+            jp_line(shown,"1 乗用車　2 バイク　3 バス　4 トラック　Enter 確定　U 1点戻す　R 削除",(8,45),15)
             cv2.imshow(window, shown)
             key = cv2.waitKey(20) & 0xff
             if key == 255:
