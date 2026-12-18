@@ -585,6 +585,25 @@ def merge_auxiliary(vehicles, extras, confidence):
         vehicles.append(d)
 
 
+def recover_sensor_cars(vehicles, extras, zones, size):
+    """補助モデルが検出した乗用車のうち、主モデルにない区画だけを補完する。"""
+    from vehicle_zone import sensor_candidate
+    if not extras:
+        return
+    taken = set()
+    for v in vehicles:
+        _, touched, _ = sensor_candidate(dict(v,image_size=size),zones,inside)
+        taken.update(touched)
+    for d in sorted(extras,key=lambda v:v["confidence"],reverse=True):
+        if d["confidence"] < .50 or d.get("track_id") is None:
+            continue
+        uid, touched, _ = sensor_candidate(dict(d,image_size=size),zones,inside)
+        if not uid or uid in taken or any(box_iou(v["bbox"],d["bbox"]) >= .30 for v in vehicles):
+            continue
+        vehicles.append(dict(d,track_id=-1-int(d["track_id"]),auxiliary_car=True))
+        taken.update(touched)
+
+
 def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0, 0)) -> list[dict]:
     output = []
     if not result or result.boxes is None:
@@ -819,6 +838,10 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
             color, state_label = (125,125,125) if detection.get("near_vehicle") else (70,80,240), "OBSTACLE"
         else:
             color, state_label = display_state(detection, phase, detection.get("recorded_display_phase"))
+        if not is_obstacle and state_label == "DRIVING" and (
+                detection.get("demo_stopped") or detection.get("stationary")
+                or detection.get("zone_basis") == "ambiguous-sensor"):
+            color, state_label = (175,175,175), "CHECK_ZONE"
         cv2.rectangle(view, (x1, y1), (x2, y2), color, 2, cv2.LINE_AA)
         if is_obstacle and detection.get("name") == "person":
             track_label = ("P" + str(ident)
@@ -832,7 +855,7 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         value = f"{float(confidence):.2f}" if confidence is not None else "-"
         name = detection.get("name")
         kind = OBJECT_NAMES.get(name, "障害物" if is_obstacle else "車両")
-        state_text = {"DRIVING":"走行中","PARKED":"駐車中","PARKING IN":"入庫中","EXITING":"出庫中",
+        state_text = {"CHECK_ZONE":"区画確認中","DRIVING":"走行中","PARKED":"駐車中","PARKING IN":"入庫中","EXITING":"出庫中",
                       "PARKING IN / CHECKING":"入庫確認中","UNVERIFIED":"未確認","TWO WHEEL":"二輪",
                       "PEDESTRIAN":"歩行者","OBSTACLE":"障害物"}.get(state_label,"確認中")
         identity = f"番号{ident}" if ident is not None and track_label != "ID:CHECKING" else "番号確認中" if track_label else ""
@@ -851,16 +874,25 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         draw_text(line, (x1, text_y), .48, (255,255,255), 2)
         if not is_obstacle:
             reported = detection.get("zone_candidate") or detection.get("zone_smoothed")
+            if detection.get("zone_basis") in ("ambiguous-sensor","no-sensor-contact"):
+                reported = None
             label = short_label(reported,space_labels) if reported else "未確定"
             stop = "静止" if detection.get("stationary") else "静止未確認"
-            diagnostic = f"区画 {label}　判定票 {detection.get('zone_votes',0)}　{stop}"
+            if detection.get("demo_stopped"):
+                stop = "静止"
+            reason = {"ambiguous-sensor":"候補競合・一部接触","no-sensor-contact":"センサー外"}.get(detection.get("zone_basis"))
+            if ident is None:
+                reason = "追跡待ち"
+            diagnostic = f"区画 {label}　{reason or stop}"
             draw_text(diagnostic,(x1,min(height-3,max(text_y+18,y2+16))),.43,(245,210,80),1)
             # 車体底面方式に統一。ホイール推定点は表示しない。
 
     # RECではなくYOLO ANALYSIS。推論が間に合わずコマを複製しても
     # 「毎フレーム新しい判定が走った」と誤解されないように時刻を固定。
     stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S")
-    draw_text(f"判定時刻 {stamp}　Q 終了", (12,height+24),.58)
+    occupied = sum(status=="occupied" for status in statuses.values())
+    uncertain = sum(status=="unknown" for status in statuses.values())
+    draw_text(f"駐車中 {occupied}／{len(zones)}区画　未確認 {uncertain}　判定時刻 {stamp}　Q 終了", (12,height+24),.58)
     verified = sum(1 for v in vehicle_detections if v.get("night_verified",True) and v.get("monitored",True))
     draw_text(f"車両 {len(vehicle_detections)}台（確認済み {verified}台）　歩行者・障害物 {len(obstacles)}件",(12,height+48))
     draw_text("検出枠　青 走行　赤 駐車　橙 入出庫　白 歩行者　緑 二輪　灰 未確認",(12,height+71),.47)
@@ -1313,6 +1345,9 @@ def main():
                 extras = detector_boxes(aux, w, h, missing - {"person"})
                 merge_auxiliary(vehicles, filter_detections(extras, detection_area),
                                 float(config.get("confidence", .35)))
+                if sensor_mode:
+                    other_cars = filter_detections(detector_boxes(aux,w,h,{"car"}),detection_area)
+                    recover_sensor_cars(vehicles,other_cars,zones,(w,h))
                 vehicles=filter_detections(vehicles,detection_area)
                 blockers=filter_detections(blockers,detection_area)
                 mark_vehicle_overlap(blockers,vehicles)

@@ -190,6 +190,9 @@ def main():
 
     live = is_live_source(source)
     areas = dict(config.get("space_zones") or {})
+    original = dict(areas)
+    hide_old = False
+    confirm_clear = False
     mode = 0
     phase = "spaces"
     clicked = []
@@ -217,7 +220,7 @@ def main():
 
     def mark(event, x, y, flags, param):
         nonlocal frozen
-        if event != cv2.EVENT_LBUTTONDOWN or frame is None:
+        if confirm_clear or event != cv2.EVENT_LBUTTONDOWN or frame is None:
             return
         if not 0 <= x < frame.shape[1] or not 0 <= y < frame.shape[0]:
             return  # 操作説明の黒帯は区画ではない
@@ -264,6 +267,8 @@ def main():
             positions = [(round(p[0] * w), round(p[1] * h)) for p in clicked]
             occupied = [(x-12, y-34, x+34, y+12) for x, y in positions]
             for uid, polygon in areas.items():
+                if (hide_old and polygon is original.get(uid)) or (clicked and uid == current_name()):
+                    continue
                 if len(polygon) < 3:
                     continue
                 points = [(round(p[0] * w), round(p[1] * h)) for p in polygon]
@@ -282,7 +287,7 @@ def main():
                     cv2.line(view, a, b, (0, 240, 255), 2, cv2.LINE_AA)
 
             # 画面内を白い文字で埋めない。読みやすい黒い操作帯を下に設置。
-            view = cv2.copyMakeBorder(view, 0, 104, 0, 0, cv2.BORDER_CONSTANT, value=(24, 24, 24))
+            view = cv2.copyMakeBorder(view, 0, 130, 0, 0, cv2.BORDER_CONSTANT, value=(24, 24, 24))
             state = ("静止中" if frozen else "映像表示中") if live else "録画・画像"
             target = display_label(current_name())
             if phase == "spaces":
@@ -298,9 +303,39 @@ def main():
                         (12,h+97),16,(0,145,255) if white>.25 else (185,225,190))
             else:
                 jp_line(view,"4点を指定すると次へ進みます。変更を残すには最後にQを押してください。",(12,h+97),16)
+            count = sum(uid in areas for uid in names)
+            toggle = "旧枠を表示" if hide_old else "旧枠を隠す"
+            jp_line(view,f"登録済み {count}／{len(names)}　H {toggle}　B 前の区画　C 駐車枠をすべて消す",(12,h+122),17)
+            if confirm_clear:
+                view[h:]=(23,28,65)
+                jp_line(view,f"駐車枠を全消去しますか？　登録済み {count}区画",(12,h+33),22)
+                jp_line(view,"Enter で先頭から描き直す　Esc で戻る",(12,h+70),20)
+                jp_line(view,"区画番号・出入口・判定範囲は残ります。Qで保存するまで元の設定は変わりません。",(12,h+108),16)
             cv2.imshow(WINDOW, view)
 
             key = cv2.waitKey(30) & 0xFF
+            if confirm_clear:
+                if key in (13,10):
+                    for uid in names:
+                        areas.pop(uid,None)
+                    clicked.clear()
+                    changed = True
+                    phase,mode = "spaces",0
+                    hide_old = False
+                    confirm_clear = False
+                elif key == 27:
+                    confirm_clear = False
+                continue
+            if key in (ord("c"),ord("C")):
+                confirm_clear = True
+                continue
+            if key in (ord("h"),ord("H")):
+                hide_old = not hide_old
+            if key in (ord("b"),ord("B")):
+                clicked.clear()
+                mode = max(0,mode-1) if phase=="spaces" else min(mode,len(names)-1)
+                phase = "spaces"
+                continue
             if len(clicked) == 4:
                 label = current_name()
                 try:
@@ -406,12 +441,17 @@ def main():
             # 上書き前にバックアップ。キャンセル時は一切書き込まない。
             import shutil
             from datetime import datetime
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
             backup = path.with_name("config_backup_calibrate_" + stamp + ".json")
             shutil.copy2(path, backup)
             config["space_zones"] = {
                 uid: poly for uid, poly in areas.items() if uid in names
             }
+            if original != config["space_zones"]:
+                config["initially_confirmed_empty_uids"] = [
+                    uid for uid in config.get("initially_confirmed_empty_uids",[])
+                    if uid in original and original[uid] == config["space_zones"].get(uid)]
+                config.pop("initial_empty_verified_at",None)
             for key in ("entry_zone", "exit_zone"):
                 if key in areas:
                     config[key] = areas[key]

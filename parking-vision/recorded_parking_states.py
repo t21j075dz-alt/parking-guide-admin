@@ -134,7 +134,7 @@ class TrackHistory:
         self.size_samples.append(size_scale)
         self.last_seen = clock
         self.samples.append((clock, position))
-        while self.samples and clock - self.samples[0][0] > TRACK_HISTORY_SECONDS:
+        while self.samples and clock - self.samples[0][0] > max(TRACK_HISTORY_SECONDS, STOP_SECONDS + MAX_GAP_SECONDS):
             self.samples.popleft()
 
     def motion_scale(self):
@@ -146,7 +146,7 @@ class TrackHistory:
         if len(self.samples) < 3:
             return False
         last = self.samples[-1][1]
-        oldest = next(((t, p) for t, p in self.samples
+        oldest = next(((t, p) for t, p in reversed(self.samples)
                        if clock - t >= STOP_SECONDS), None)
         if oldest is None:
             return False
@@ -227,12 +227,15 @@ class RecordedParkingStateMachine:
         tracked_all = {}
         ambiguous = set()
 
-        for detection in detections:
+        if self.geometry_mode == "sensor":
+            from vehicle_zone import sensor_matches
+            detections = [d for d in detections if d.get("monitored") is not False]
+            matches = sensor_matches(detections,zones,inside)
+        for i,detection in enumerate(detections):
             if detection.get("monitored") is False:
                 continue
             if self.geometry_mode == "sensor":
-                from vehicle_zone import sensor_candidate
-                uid, touched, anchor = sensor_candidate(detection, zones, inside)
+                uid, touched, anchor = matches[i]
             else:
                 uid, touched, anchor = bottom_footprint_candidate(detection, zones, inside)
             if anchor is None:

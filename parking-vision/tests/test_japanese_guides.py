@@ -50,3 +50,33 @@ class Guides(unittest.TestCase):
             jp_line(image,"録画　区画の位置を確認",(105,26),18)
         self.assertTrue(np.array_equal(a,b))
         self.assertGreater(a.max(),0)
+
+    def test_reset_hide_and_cancel(self):
+        import calibrate
+        camera=Mock()
+        camera.read.return_value=True,np.zeros((360,640,3),np.uint8)
+        old=[[.1,.1],[.3,.1],[.3,.4],[.1,.4]]
+        cfg=dict(space_uids=["space_1"],space_zones={"space_1":old},source="a.mp4",
+                 entry_zone=old,initially_confirmed_empty_uids=["space_1"])
+        with tempfile.TemporaryDirectory() as folder:
+            path=calibrate.Path(folder)/"test.json"
+            for keys in ("hq","c\x1bq","c\r\x1b","c\rq"):
+                path.write_text(json.dumps(cfg))
+                frames=[]
+                with patch.object(calibrate,"open_camera",return_value=camera), patch.multiple(
+                    cv2,namedWindow=Mock(),setMouseCallback=Mock(),destroyAllWindows=Mock(),
+                    imshow=lambda key,x:frames.append(x.copy()),waitKey=Mock(side_effect=list(map(ord,keys)))
+                ),patch.object(calibrate,"jp_title"),patch.object(sys,"argv",["prog","--config",str(path)]):
+                    calibrate.main()
+                saved=json.loads(path.read_text())
+                if keys=="hq":
+                    self.assertGreater(frames[0][:360].max(),0)
+                    self.assertEqual(frames[1][:360].max(),0)
+                if keys=="c\rq":
+                    self.assertEqual(saved["space_zones"],{})
+                    self.assertEqual(saved["entry_zone"],old)
+                    self.assertEqual(saved["space_uids"],["space_1"])
+                    self.assertEqual(saved["initially_confirmed_empty_uids"],[])
+                    self.assertEqual(json.loads(next(path.parent.glob("config_backup*")).read_text()),cfg)
+                else:
+                    self.assertEqual(saved,cfg)

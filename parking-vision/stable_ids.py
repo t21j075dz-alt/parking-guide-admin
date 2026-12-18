@@ -89,6 +89,25 @@ class StableIdMatcher:
         self.reassociated = 0
         self.ambiguous = 0
         self.new_tracks = 0
+        self.pending_sensors = {}
+
+    def _repeat_sensor(self, record, raw, now):
+        uid = record.get("zone_candidate")
+        if (not uid or record.get("zone_basis") != "sensor-overlap"
+                or record.get("confidence",0) < .35 or raw is None):
+            return False
+        key = (raw, uid, vehicle_group(record["name"]))
+        prior = self.pending_sensors.get(key)
+        if prior and (box_iou(prior[3], record.get("bbox")) or 0) >= .65:
+            start,last,count,box = prior
+            count += int(now > last)
+        else:
+            start,count,box = now,1,record.get("bbox")
+        self.pending_sensors[key] = (start,now,count,box)
+        if count >= 3 and now-start >= .5:
+            self.pending_sensors.pop(key)
+            return True
+        return False
 
     def _score(self, det, old, now, vector, isolated=False):
         """Associations survive rotating car boxes, but never teleport cars.
@@ -183,6 +202,7 @@ class StableIdMatcher:
     def update(self, detections, now, frame=None):
         if not isinstance(now, (float, int)):
             raise TypeError("time must be seconds")
+        self.pending_sensors = {k:v for k,v in self.pending_sensors.items() if 0 <= now-v[1] <= 1.5}
         # 保持期限が切れた記録の生IDも破棄。
         for sid, old in list(self.last.items()):
             if now-old.seen > self.max_missing:
@@ -374,7 +394,7 @@ class StableIdMatcher:
                 # sufficient evidence. Already matched existing tracks
                 # may still survive temporary confidence dips.
                 confidence = record.get("confidence")
-                if confidence is not None and float(confidence) < .50:
+                if confidence is not None and float(confidence) < .50 and not self._repeat_sensor(record,raw,now):
                     record["raw_track_id"] = raw
                     record["id_reassociated"] = False
                     record["track_id"] = None

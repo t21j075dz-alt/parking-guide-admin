@@ -8,6 +8,7 @@ This module estimates a candidate *zone*, not that the vehicle is parked.
 A separate stable-track stationary check is mandatory for OCCUPIED.
 """
 from __future__ import annotations
+from functools import lru_cache
 
 
 def _unique_zone(point, zones, inside):
@@ -22,7 +23,18 @@ def sensor_polygon(polygon):
     return [(cx + (x-cx)*.4, cy + (y-cy)*.4) for x,y in polygon]
 
 
-def sensor_candidate(detection, zones, inside):
+@lru_cache(maxsize=2048)
+def _sensor_grid(polygon, inside):
+    sensor = sensor_polygon(polygon)
+    xs,ys = zip(*sensor)
+    left,right,top,bottom = min(xs),max(xs),min(ys),max(ys)
+    samples = ((left+(right-left)*(i+.5)/7, top+(bottom-top)*(j+.5)/7)
+               for i in range(7) for j in range(7))
+    return (left,right,top,bottom,sum(xs)/len(xs),sum(ys)/len(ys),
+            tuple(point for point in samples if inside(point,sensor)))
+
+
+def _sensor_options(detection, zones, inside):
     """Approximate virtual sensor coverage by a detected vehicle rectangle.
 
     A small sensor under a larger car may be fully covered even when the car
@@ -30,32 +42,64 @@ def sensor_candidate(detection, zones, inside):
     """
     box, size = detection.get("bbox"), detection.get("image_size")
     if box is None or len(box) != 4 or not size or min(size) <= 0:
-        return None, set(), None
+        return {}, set(), None
     w,h = size
     x1,y1,x2,y2 = map(float, box)
     if x2 <= x1 or y2 <= y1:
-        return None, set(), None
+        return {}, set(), None
     anchor = ((x1+x2)/(2*w), (y1+.96*(y2-y1))/h)
-    covered, touched = [], set()
+    covered, touched = {}, set()
     for uid, polygon in zones.items():
-        sensor = sensor_polygon(polygon)
-        xs,ys = zip(*sensor)
-        left,right,top,bottom = min(xs),max(xs),min(ys),max(ys)
+        left,right,top,bottom,cx,cy,points = _sensor_grid(tuple(map(tuple,polygon)),inside)
         if x2/w <= left or x1/w >= right or y2/h <= top or y1/h >= bottom:
             continue
-        samples = [(left+(right-left)*(i+.5)/7, top+(bottom-top)*(j+.5)/7)
-                   for i in range(7) for j in range(7)]
-        points = [(x,y) for x,y in samples if inside((x,y),sensor)]
         if not points:
             continue
         fraction = sum(x1/w <= x <= x2/w and y1/h <= y <= y2/h
                        for x,y in points) / len(points)
         if fraction > 0:
             touched.add(uid)
-        if fraction >= .60:
-            covered.append(uid)
-    winner = covered[0] if len(covered)==1 and min(x2-x1,y2-y1)>=3 else None
-    return winner, touched, anchor
+        if fraction >= .60 and min(x2-x1,y2-y1) >= 3:
+            # センサーの中心を車体枠内の相対座標に変換。遠近でサイズが違っても比較可能。
+            u = (cx*w-x1)/(x2-x1)
+            v = (cy*h-y1)/(y2-y1)
+            covered[uid] = fraction - abs(u-.50) - .85*abs(v-.68)
+    return covered, touched, anchor
+
+
+def _clear_choice(scores):
+    if not scores:
+        return None
+    best = max(scores, key=scores.get)
+    if len(scores) == 1:
+        return best
+    runner = max(value for uid,value in scores.items() if uid != best)
+    return best if scores[best] >= .44 and scores[best]-runner >= .16 else None
+
+
+def sensor_candidate(detection, zones, inside):
+    scores, touched, anchor = _sensor_options(detection,zones,inside)
+    return _clear_choice(scores), touched, anchor
+
+
+def sensor_matches(vehicles, zones, inside):
+    """車両と区画の双方で候補を比較。同程度の候補には割り当てない。"""
+    options = [_sensor_options(d,zones,inside) for d in vehicles]
+    winners = [None]*len(options)
+    requests = {}
+    for i,(scores,_,_) in enumerate(options):
+        uid = _clear_choice(scores)
+        if uid is not None:
+            requests.setdefault(uid,{})[i] = scores[uid]
+    for uid,ranking in requests.items():
+        reliable = {i:score for i,score in ranking.items()
+                    if vehicles[i].get("confidence",1) >= .35
+                    and vehicles[i].get("night_verified") is not False}
+        i = _clear_choice(reliable or ranking)
+        if i is not None:
+            winners[i] = uid
+    return [(winners[i], touched, anchor)
+            for i,(_,touched,anchor) in enumerate(options)]
 
 
 def locate_vehicle_zone(detection, zones, inside):
@@ -143,8 +187,10 @@ def annotate_vehicle_zones(vehicles, zones, inside, frame_shape, sensor_mode=Fal
     height, width = frame_shape[:2]
     for vehicle in vehicles:
         vehicle["image_size"] = (width, height)
+    matches = sensor_matches(vehicles,zones,inside) if sensor_mode else []
+    for i,vehicle in enumerate(vehicles):
         if sensor_mode:
-            candidate, touched, _ = sensor_candidate(vehicle, zones, inside)
+            candidate, touched, _ = matches[i]
             basis = "sensor-overlap" if candidate else "ambiguous-sensor" if touched else "no-sensor-contact"
         else:
             candidate, touched, basis = locate_vehicle_zone(vehicle, zones, inside)
