@@ -61,6 +61,8 @@ CLASS_ALIASES = {
     "pedestrian": "person",
     "people": "person",
     "motor": "motorcycle",
+    "lorry": "truck", "heavy_truck": "truck", "トラック": "truck",
+    "coach": "bus", "city_bus": "bus", "バス": "bus",
 }
 BLOCKING_NAMES = {
     "person", "cone", "traffic_cone", "traffic cone", "カラーコーン",
@@ -534,6 +536,54 @@ class SupabaseWriter:
         )
 
 
+HEAVY_CLASSES = {"truck", "bus"}
+
+
+def model_classes(model):
+    names = model.names
+    labels = names.values() if isinstance(names, dict) else names
+    keys = (str(n).lower().strip().replace("-", "_") for n in labels)
+    return {CLASS_ALIASES.get(key, key) for key in keys}
+
+
+def auxiliary_model(factory, config, missing):
+    if not missing:
+        return None
+    path = config.get("pedestrian_model") or "yolo11n.pt"
+    model = factory(path)
+    if not missing <= model_classes(model) and path != "yolo11n.pt":
+        print("補助モデルのクラス不足のため yolo11n.pt を使用します", flush=True)
+        model = factory("yolo11n.pt")
+    absent = missing - model_classes(model)
+    if absent:
+        raise ValueError("補助モデルに必要なクラスがありません: " + ", ".join(sorted(absent)))
+    print("補助YOLOで検出: " + ", ".join(sorted(missing)), flush=True)
+    return model
+
+
+def box_iou(a, b):
+    overlap = max(0, min(a[2], b[2])-max(a[0], b[0])) * max(0, min(a[3], b[3])-max(a[1], b[1]))
+    union = sum((r[2]-r[0])*(r[3]-r[1]) for r in (a,b)) - overlap
+    return overlap / union if union > 0 else 0.
+
+
+def merge_auxiliary(vehicles, extras, confidence):
+    """主モデルと重なる大型車は主モデルの座標・追跡番号を維持する。"""
+    for d in extras:
+        if d["name"] in HEAVY_CLASSES:
+            candidates = ((box_iou(v["bbox"], d["bbox"]), v) for v in vehicles
+                          if v["name"] in {"car","van","vehicle","truck","bus"})
+            score, match = max(candidates, key=lambda pair: pair[0], default=(0, None))
+            if score >= .55:
+                if match["name"] not in HEAVY_CLASSES and d["confidence"] >= confidence:
+                    match["name"] = d["name"]
+                    match["confidence"] = min(match["confidence"], d["confidence"])
+                continue
+        if d.get("track_id") is not None:
+            d["track_id"] = -1-int(d["track_id"])
+        vehicles.append(d)
+
+
 def detector_boxes(result, width: int, height: int, allowed: set[str], offset=(0, 0)) -> list[dict]:
     output = []
     if not result or result.boxes is None:
@@ -957,16 +1007,9 @@ def main():
     obstacle_path = config.get("obstacle_model")
     obstacle_model = YOLO(obstacle_path) if obstacle_path else None
     # Custom vehicle-only weights may not detect people or two-wheelers.
-    def classes(model):
-        names = model.names
-        return {CLASS_ALIASES.get(str(n).lower(),str(n).lower()) for n in (names.values() if isinstance(names,dict) else names)}
-    primary_classes = classes(vehicle_model)
-    pedestrian_model = None
-    if not {"person","bicycle","motorcycle"} <= primary_classes:
-        pedestrian_model = YOLO(config.get("pedestrian_model") or "yolo11n.pt")
-        if not {"person","bicycle","motorcycle"} <= classes(pedestrian_model):
-            raise ValueError("補助モデルにはperson・bicycle・motorcycleのクラスが必要です")
-        print("【歩行者・二輪】不足クラスを補助YOLOモデルで追跡", flush=True)
+    primary_classes = model_classes(vehicle_model)
+    missing = ({"person","bicycle","motorcycle"} | HEAVY_CLASSES) - primary_classes
+    pedestrian_model = auxiliary_model(YOLO, config, missing)
     segmentation_model = None
     segmentation_settings = None
     if args.segmentation_preview:
@@ -1278,12 +1321,9 @@ def main():
                     blockers = [d for d in blockers if d.get("name") != "person"]
                     blockers.extend(d for d in detector_boxes(aux,w,h,{"person"})
                                     if d["confidence"] >= float(config.get("confidence",.35)))
-                # Use only missing two-wheel classes, with independent raw ID namespace.
-                extras = detector_boxes(aux,w,h,{"bicycle","motorcycle"}-primary_classes)
-                for d in extras:
-                    if d.get("track_id") is not None:
-                        d["track_id"] = -1-int(d["track_id"])
-                vehicles.extend(extras)
+                extras = detector_boxes(aux, w, h, missing - {"person"})
+                merge_auxiliary(vehicles, filter_detections(extras, detection_area),
+                                float(config.get("confidence", .35)))
                 vehicles=filter_detections(vehicles,detection_area)
                 blockers=filter_detections(blockers,detection_area)
                 mark_vehicle_overlap(blockers,vehicles)

@@ -5,6 +5,10 @@ import cv2
 import numpy as np
 from ultralytics import YOLO
 from monitor import load_config, infer_frame, classify_spaces, overlay, DEFAULT_TRACKER
+from monitor import (model_classes, auxiliary_model, HEAVY_CLASSES, detector_boxes,
+                     merge_auxiliary, mark_vehicle_overlap)
+from night_vision import inference_frame
+from detection_area import mask_frame, filter_detections
 from admin_vision_contract import write_preview
 from zone_geometry import detail_inference_plan
 
@@ -27,6 +31,15 @@ def main():
     vehicles, blockers = infer_frame(vehicle, obstacle, frame, confidence,
         cfg.get("tracker_file", DEFAULT_TRACKER), int(cfg.get("image_size", 960)),
         confidence, cfg.get("night_vision_mode", "auto"), detection_area=cfg.get("detection_area"), detail_plan=plan)
+    missing = HEAVY_CLASSES - model_classes(vehicle)
+    extra_model = auxiliary_model(YOLO, cfg, missing)
+    if extra_model is not None:
+        area = cfg.get("detection_area")
+        image, _, _ = inference_frame(frame, mode=cfg.get("night_vision_mode", "auto"))
+        aux = extra_model.predict(mask_frame(image, area), conf=confidence,
+                                  imgsz=int(cfg.get("image_size",960)), verbose=False)[0]
+        merge_auxiliary(vehicles, filter_detections(detector_boxes(aux,w,h,missing),area), confidence)
+        mark_vehicle_overlap(blockers, vehicles)
     vehicles = [v for v in vehicles if v["confidence"] >= confidence]
     for v in vehicles:
         v["static_image"] = True
