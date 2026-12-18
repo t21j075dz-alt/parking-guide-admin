@@ -193,7 +193,7 @@ def main():
     original = dict(areas)
     hide_old = False
     confirm_clear = False
-    mode = 0
+    mode = next((i for i,uid in enumerate(names) if uid not in areas),0)
     phase = "spaces"
     clicked = []
     frame = None
@@ -305,7 +305,7 @@ def main():
                 jp_line(view,"4点を指定すると次へ進みます。変更を残すには最後にQを押してください。",(12,h+97),16)
             count = sum(uid in areas for uid in names)
             toggle = "旧枠を表示" if hide_old else "旧枠を隠す"
-            jp_line(view,f"登録済み {count}／{len(names)}　H {toggle}　B 前の区画　C 駐車枠をすべて消す",(12,h+122),17)
+            jp_line(view,f"登録済み {count}／{len(names)}　M 次の未登録　H {toggle}　B 前へ　C 全消去",(12,h+122),17)
             if confirm_clear:
                 view[h:]=(23,28,65)
                 jp_line(view,f"駐車枠を全消去しますか？　登録済み {count}区画",(12,h+33),22)
@@ -331,6 +331,16 @@ def main():
                 continue
             if key in (ord("h"),ord("H")):
                 hide_old = not hide_old
+            if key in (ord("m"),ord("M")):
+                start = mode+1 if phase=="spaces" else 0
+                missing = [(start+k)%len(names) for k in range(len(names))
+                           if names[(start+k)%len(names)] not in areas]
+                if missing:
+                    clicked.clear()
+                    mode,phase = missing[0],"spaces"
+                else:
+                    print("【登録済み】すべての駐車区画に枠があります。")
+                continue
             if key in (ord("b"),ord("B")):
                 clicked.clear()
                 mode = max(0,mode-1) if phase=="spaces" else min(mode,len(names)-1)
@@ -350,7 +360,10 @@ def main():
                 print(f"【登録】{display_label(label)} [{label}]（四隅を自動で正しい順序に並べました）")
                 if phase == "spaces":
                     mode += 1
-                    if mode >= len(names):
+                    if any(uid not in areas for uid in names):
+                        mode = next((mode+k)%len(names) for k in range(len(names))
+                                    if names[(mode+k)%len(names)] not in areas)
+                    elif mode >= len(names):
                         phase = "entry_zone"
                 elif phase == "entry_zone":
                     phase = "exit_zone"

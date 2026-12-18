@@ -148,6 +148,14 @@ def media_path(value, extensions):
 IMAGES = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 VIDEOS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
 
+def calibration_summary(cfg):
+    zones = cfg.get("space_zones") or {}
+    ids = cfg.get("space_uids") or list(zones)
+    labels = cfg.get("space_labels") or {}
+    return {"targetCount":len(ids),"targetIds":ids,
+            "missingZones":[labels.get(uid,uid) for uid in ids if uid not in zones]}
+
+
 def build_command(data, directory):
     profile, mode = data["profile"], data["mode"]
     path, cfg = read_config(profile)
@@ -339,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                     for p in PROFILES:
                         try:
                             _, cfg = read_config(p)
-                            profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
+                            profiles[p] = {**calibration_summary(cfg),"registered": True, "zones":len(cfg.get("space_zones",{})),
                                            "camera":cfg.get("source"), "backend":cfg.get("camera_backend", "auto"), "cameraId":cfg["camera_id"], "facility":cfg["facility_id"],
                                            "detectionAreaPoints":len(cfg.get("detection_area") or []),
                                            "zoneChoices":[{"uid":uid,"label":(cfg.get("space_labels") or {}).get(uid,uid)} for uid in cfg.get("space_zones",{})],

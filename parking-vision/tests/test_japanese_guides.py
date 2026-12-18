@@ -80,3 +80,23 @@ class Guides(unittest.TestCase):
                     self.assertEqual(json.loads(next(path.parent.glob("config_backup*")).read_text()),cfg)
                 else:
                     self.assertEqual(saved,cfg)
+
+    def test_jump_missing_slot(self):
+        import calibrate
+        camera=Mock()
+        camera.read.return_value=True,np.zeros((360,640,3),np.uint8)
+        cfg=dict(space_uids=["space_1","space_2","space_3","space_4"],
+                 space_zones={"space_1":[[.1,.1],[.3,.1],[.3,.4],[.1,.4]],
+                              "space_3":[[.4,.1],[.5,.1],[.5,.4],[.4,.4]]},source="a.mp4")
+        with tempfile.TemporaryDirectory() as folder:
+            path=calibrate.Path(folder)/"test.json"
+            path.write_text(json.dumps(cfg))
+            with patch.object(calibrate,"open_camera",return_value=camera), patch.multiple(
+                cv2,namedWindow=Mock(),setMouseCallback=Mock(),destroyAllWindows=Mock(),
+                imshow=Mock(),waitKey=Mock(side_effect=[ord("m"),27])
+            ),patch.object(calibrate,"jp_title"),patch.object(calibrate,"jp_line") as lines,patch.object(
+                sys,"argv",["prog","--config",str(path)]):
+                calibrate.main()
+            labels=[call.args[1] for call in lines.call_args_list if "四隅をクリック" in call.args[1]]
+            self.assertIn("2／4",labels[0])
+            self.assertIn("4／4",labels[1])

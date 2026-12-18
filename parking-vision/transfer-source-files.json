@@ -70,6 +70,7 @@
   "parking-vision/import_nikko_map_alignment.py",
   "parking-vision/label_obstacles.py",
   "parking-vision/monitor.py",
+  "parking-vision/stall_review.py",
   "parking-vision/night_vehicle_evidence.py",
   "parking-vision/night_vision.py",
   "parking-vision/nikko_recorded_demo_supabase_setup.sql",

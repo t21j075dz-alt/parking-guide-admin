@@ -1113,6 +1113,16 @@ def main():
     geometry_mode = (("legacy" if args.legacy_zone_geometry else "fusion")
                      if args.segmentation_tracking else config.get("parking_geometry", "sensor"))
     sensor_mode = geometry_mode == "sensor"
+    review = None
+    if sensor_mode and config.get("small_object_mode","auto") == "auto":
+        from stall_review import StallReview
+        # Use an independent predictor. predict() on the tracked model changes its callbacks.
+        review = StallReview(zones, YOLO(config.get("vehicle_model","yolo11n.pt")),
+                             detection_area, inside, detector_boxes, float(config.get("confidence",.35))).background()
+        print(f"【全区画の拡大判定】校正済み {len(zones)}区画",flush=True)
+    missing_zones = [uid for uid in config.get("space_uids",[]) if uid not in zones]
+    if missing_zones:
+        print("【未校正・判定対象外】" + "、".join(short_label(uid,config.get("space_labels") or {}) for uid in missing_zones),flush=True)
     print(f"【区画位置の判定】{geometry_mode}")
     demo_machine = (RecordedParkingStateMachine(
         zones, geometry_mode=geometry_mode,
@@ -1246,6 +1256,8 @@ def main():
                 # 同じ動画の2周目を別の観測として開始する。前周の車両ID、
                 # 停止秒数、占有状態、通知の差分を絶対に引き継がない。
                 handled_cycle_number = recording.cycle_number
+                if review is not None:
+                    review.reset()
                 demo_machine = RecordedParkingStateMachine(
                     zones, geometry_mode=geometry_mode,
                     initially_confirmed_empty_uids=(verified_video_empty if nikko_replay else None))
@@ -1446,12 +1458,16 @@ def main():
                 statuses, demo_phases = demo_machine.update(
                     monitored_vehicles, zones, inside, video_seconds
                 )
+                if review is not None:
+                    review.apply(frame,video_seconds,monitored_vehicles,statuses,demo_phases,dark)
                 changed = (statuses != previous_statuses
                            or demo_phases != previous_demo_phases)
                 if changed:
                     recording.log_status(statuses, phases=demo_phases)
                 previous_demo_phases = demo_phases.copy()
             else:
+                if review is not None:
+                    review.apply(frame,now,monitored_vehicles,raw,None,dark,departures)
                 statuses = observer.update(raw, now, departures=departures)
                 demo_phases = None
                 changed = statuses != previous_statuses
@@ -1467,6 +1483,11 @@ def main():
                 if video_mode and ident is not None:
                     matches = [stall.phase for stall in demo_machine.stalls.values() if stall.track_id == int(ident)]
                     detection["recorded_display_phase"] = next((p for p in matches if p in ("exiting","parking_in","stopped")),None)
+            if review is not None:
+                for detection in vehicles:
+                    if (detection.get("zone_candidate") in review.confirmed
+                            and detection.get("night_verified") is not False):
+                        detection["recorded_display_phase"] = "stopped"
             diagnostic_recorder.write(
                 vehicles, zones, statuses, track_now,
                 video_seconds=(track_now if video_mode else None),
@@ -1491,6 +1512,15 @@ def main():
                 annotated = draw_demo_watermark(
                     annotated, cv2, recording.frame_index / recording.fps
                 )
+            if review is not None or missing_zones:
+                summary = f"校正 {len(zones)}／{len(zones)+len(missing_zones)}区画"
+                if review is not None:
+                    summary += "　暗所の拡大判定を保留" if dark else f"　拡大確認 {len(review.checked)}　追加判定 {len(review.confirmed)}"
+                if review is not None and review.warning:
+                    summary += "　" + review.warning
+                if missing_zones:
+                    summary += f"　未登録 {len(missing_zones)}"
+                jp_line(annotated,summary,(12,frame.shape[0]-8),18,(130,235,255))
             visual_recorder.write(annotated, now=time.monotonic())
             if control is not None and time.monotonic() - last_preview >= .125:
                 from admin_vision_contract import write_preview
@@ -1583,6 +1613,8 @@ def main():
                 if cv2.waitKey(1) & 0xFF in (ord("q"),ord("Q")):
                     break
     finally:
+        if review is not None:
+            review.close()
         # 再生可能なMP4にするため、停止時には両方のライターを閉じる。
         if visual_recorder is not None:
             visual_recorder.close()

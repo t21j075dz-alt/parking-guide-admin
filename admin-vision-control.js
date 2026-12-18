@@ -123,7 +123,17 @@
       else summary+="："+report.confirmed+"/"+report.total+"区画（空き "+report.available+"）";
     }
     $("guidance-status").textContent="利用者アプリへの反映："+summary;
-    $("profile-status").textContent = p.registered ? p.cameraId + " / 校正 " + p.zones + " 区画 / 入力 " + p.camera : "未登録";
+    const missing = p.missingZones || [];
+    let coverage = p.registered ? p.cameraId + "　校正済み " + p.zones + "／" + (p.targetCount ?? p.zones) + "区画" : "未登録";
+    if (missing.length) coverage += "　未登録 " + missing.join("、") + "。「映像上の区画を登録・校正」でMキーを押すと未登録の枠へ移動します。";
+    if (p.registered && p.targetIds) {
+      try {
+        const current = context(true);
+        const unlinked = current.ids.filter(id=>!p.targetIds.includes(id));
+        if (unlinked.length) coverage += "　カメラ未登録 " + unlinked.map(id=>current.labels[id]).join("、") + "。「選択施設の区画・入力を登録」を実行してください。";
+      } catch (e) { coverage += "　" + e.message; }
+    }
+    $("profile-status").textContent = coverage;
     $("job").textContent = running ? (status.mode === "calibrate" ? "校正実行中：別ウィンドウで区画を登録し、Qで保存／Escで終了してください。" : "実行中：" + status.mode + " / " + status.profile) :
       status.exit === null ? "停止中" : "終了コード：" + status.exit + "（0はプロセス正常終了。公開成功は送信ログを確認）";
     const logText=status.log.join("\n");
