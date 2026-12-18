@@ -8,7 +8,7 @@
 <meta content="駐車区画とカメラの管理" name="description"/>
 <title>駐車場管理</title>
 <!-- 管理画面専用CSS。利用者向けアプリのCSSとは分離する。 -->
-<link href="./admin.css?v=20261027-live" rel="stylesheet"/>
+<link href="./admin.css?v=20261219-monitor" rel="stylesheet"/>
 <link href="./map-display.css?v=20261014-interaction" rel="stylesheet"/>
 <script defer="" src="./map-display.js?v=20261014-interaction"></script>
 <!-- 自動反映設定 → 施設データ → 管理画面本体の順で読み込む。 -->
@@ -22,7 +22,7 @@
 <script defer="" src="./admin.js?v=20261218-arrange-1"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261218-arrange-1"></script>
-<script defer src="./admin-vision-control.js?v=20261218-full-coverage"></script>
+<script defer src="./admin-vision-control.js?v=20261219-monitor"></script>
 <link href="./editor-workbench.css?v=20261218-arrange-1" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261218-arrange-1"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -173,8 +173,18 @@
 <p id="vision-action-error" role="alert" style="color:var(--danger, #b91c1c)"></p>
 <p id="vision-approval-message" role="status"></p>
 <button type="button" id="vision-approve" hidden>映像と区画の一致を確認・続行</button>
-<p class="muted">枠内の小さな四角は仮想センサーです。従来方式の設定では表示されません。映像更新速度はPCの推論速度に依存します。</p>
-<img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">
+<p class="muted">開始前に区画とセンサーの位置を確認してください。判定中は番号の左の色が区画の状態、四隅の色が車両などの状態を示します。</p>
+<section id="vision-screen" aria-label="判定モニター" hidden>
+<div class="monitor-actions">
+<button type="button" id="vision-detail-toggle" aria-controls="vision-detail" aria-expanded="false" hidden>判定詳細</button>
+<button type="button" id="vision-expand">全画面表示</button>
+</div>
+<img id="vision-preview" alt="ローカル判定プレビュー" hidden>
+<div id="vision-detail" tabindex="0" role="region" aria-label="検出対象の一覧" hidden>
+<table><thead><tr><th>区画候補</th><th>種類</th><th>状態</th><th>番号</th><th>信頼度</th><th>判定メモ</th></tr></thead>
+<tbody id="vision-detail-rows"></tbody></table>
+</div>
+</section>
 <details><summary>処理ログ</summary><pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre></details>
 </div></details>
 <details class="palette-section" id="drive-recordings-panel">

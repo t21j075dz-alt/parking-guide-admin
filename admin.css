@@ -2079,3 +2079,32 @@ html[data-theme="dark"] .polygon-object[data-object-type="parkingLot"] .polygon-
 }
 #live-monitor-panel .check-row { margin: .6rem 0; }
 #live-monitor-message { line-height: 1.6; }
+
+/* ローカル判定モニター */
+#vision-screen {
+  display:flex; flex-direction:column; overflow:hidden; min-width:0;
+  border-radius:12px; background:#0f1925; color:#f4f8ff;
+}
+#vision-screen[hidden], #vision-screen [hidden] { display:none !important }
+#vision-screen:fullscreen { width:100%; height:100%; border-radius:0 }
+#vision-screen .monitor-actions {
+  display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; padding:8px 12px;
+  background:#19283a; flex:none;
+}
+#vision-screen button {
+  width:auto; min-height:38px; padding:6px 14px; border-radius:8px;
+  background:#253c54; border:1px solid #536b84; color:white; font-size:15px;
+}
+#vision-screen button:hover, #vision-screen button[aria-expanded=true] {
+  background:#d5f8ee; color:#0b473e;
+}
+#vision-preview { display:block; width:100%; height:auto; min-height:0; object-fit:contain }
+#vision-screen:fullscreen #vision-preview { flex:1 1 0; max-height:none }
+#vision-detail { flex:none; max-height:32vh; overflow:auto; border-top:1px solid #344b62 }
+#vision-detail table { width:100%; border-spacing:0; white-space:nowrap; font-size:16px }
+#vision-detail th, #vision-detail td {
+  padding:10px 14px; text-align:left; border:0; color:#f4f8ff; background:#122134;
+  font-variant-numeric:tabular-nums;
+}
+#vision-detail th { position:sticky; top:0; background:#24394e; color:#a9f4df }
+#vision-detail tr:nth-child(even) td { background:#192a3d }

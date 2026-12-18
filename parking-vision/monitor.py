@@ -6,6 +6,7 @@
 ※ カメラ映像はノートPC内に分割録画します。クラウドには状態と匿名追跡情報のみ送ります。
 """
 from __future__ import annotations
+import monitor_display
 from zone_labels import jp_line, jp_show, OBJECT_NAMES
 
 import argparse
@@ -982,6 +983,7 @@ def main():
             try: return time.time() - (control/"heartbeat").stat().st_mtime > 180
             except OSError: return True
         return False
+    show_details, detail_page = False, 0
     last_preview = 0.
     last_gate_preview = 0.0
     last_detail_plan = None
@@ -1406,11 +1408,6 @@ def main():
             crossings = people_flow.observe(blockers, track_now, enabled=(video_mode or not persist_people or open_now))
             if crossings and persist_people and not video_mode and open_now:
                 save_counts(config["facility_id"], config["camera_id"], crossings, stamp)
-            if now - last_people_summary >= 1 or crossings:
-                write_summary(control, {"configured":bool(gate),"recorded":video_mode,"dry_run":args.dry_run,
-                    "business_open":open_now,"persistent":persist_people,"entered":people_flow.entered,"exited":people_flow.exited,
-                    "visible":people_flow.current,"checked_at":utc_now()})
-                last_people_summary = now
             person_diagnostic_recorder.write(blockers, track_now if video_mode else now)
             if traffic_safety is not None:
                 current_traffic_safety = traffic_safety.observe(
@@ -1523,30 +1520,17 @@ def main():
                                if segmentation_model is not None else frame)
             annotated_frame = draw_gate(annotated_frame, gate, cv2)
             visible = review.for_display(vehicles, statuses, track_now) if review else vehicles
-            annotated = overlay(
-                annotated_frame, zones, statuses, visible, blockers,
-                phases, segmentation_preview=segmentation_model is not None,
-                segmentation_tracking=args.segmentation_tracking,
-                space_labels=config.get("space_labels"),
-                detection_area=detection_area, sensor_mode=sensor_mode,
-            )
-            if video_mode:
-                from video_demo_support import draw_demo_phase_labels
-                annotated = draw_demo_phase_labels(
-                    annotated, cv2, zones, demo_phases, space_labels=config.get("space_labels")
-                )
-                annotated = draw_demo_watermark(
-                    annotated, cv2, recording.frame_index / recording.fps
-                )
-            if review is not None or missing_zones:
-                summary = f"校正 {len(zones)}／{len(zones)+len(missing_zones)}区画"
-                if review is not None:
-                    summary += "　暗所の拡大判定を保留" if dark else f"　拡大確認 {len(review.checked)}　追加判定 {len(review.confirmed)}"
-                if review is not None and review.warning:
-                    summary += "　" + review.warning
-                if missing_zones:
-                    summary += f"　未登録 {len(missing_zones)}"
-                jp_line(annotated,summary,(12,frame.shape[0]-8),18,(130,235,255))
+            labels = config.get("space_labels") or {}
+            annotated = monitor_display.render(
+                annotated_frame, zones, statuses, visible, blockers, phases, labels,
+                detection_area, track_now if video_mode else None,
+                len(missing_zones), review, dark)
+            if now - last_people_summary >= 1 or crossings:
+                write_summary(control, {"configured":bool(gate),"recorded":video_mode,"dry_run":args.dry_run,
+                    "business_open":open_now,"persistent":persist_people,"entered":people_flow.entered,"exited":people_flow.exited,
+                    "monitorRows":monitor_display.details(visible, blockers, phases, labels) if control is not None else [],
+                    "visible":people_flow.current,"checked_at":utc_now()})
+                last_people_summary = now
             visual_recorder.write(annotated, now=time.monotonic())
             if control is not None and time.monotonic() - last_preview >= .125:
                 from admin_vision_contract import write_preview
@@ -1625,18 +1609,27 @@ def main():
                 previous_statuses, last_push = statuses.copy(), now
             # 非プレビューでも上で保存済み。画面には同じ判定結果を表示する。
             if args.preview:
+                screen = monitor_display.table(
+                    monitor_display.details(visible, blockers, phases, labels),
+                    annotated.shape, detail_page, video_mode) if show_details else annotated
                 max_w = int(config.get("camera_preview_max_width", 1280))
                 max_h = int(config.get("camera_preview_max_height", 800))
                 shown_w, shown_h = fit_preview_dimensions(
-                    annotated.shape[1], annotated.shape[0], max_w, max_h
+                    screen.shape[1], screen.shape[0], max_w, max_h
                 )
                 # 画角維持・切り抜きなし。プレビューだけ縦横比を保ち縮小。
-                view = (cv2.resize(annotated, (shown_w, shown_h),
+                view = (cv2.resize(screen, (shown_w, shown_h),
                                    interpolation=cv2.INTER_AREA)
-                        if (shown_w, shown_h) != (annotated.shape[1], annotated.shape[0])
-                        else annotated)
-                jp_show(cv2,"ParkingMonitor","録画の判定　Q 終了" if video_mode else "カメラの判定　Q 終了",view)
-                if cv2.waitKey(1) & 0xFF in (ord("q"),ord("Q")):
+                        if (shown_w, shown_h) != (screen.shape[1], screen.shape[0])
+                        else screen)
+                source = "録画" if video_mode else "カメラ"
+                jp_show(cv2, "ParkingMonitor", source + "の判定　D 詳細切替　N 次のページ　Q 終了", view)
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("d"), ord("D")):
+                    show_details, detail_page = not show_details, 0
+                elif show_details and key in (ord("n"), ord("N")):
+                    detail_page += 1
+                elif key in (ord("q"), ord("Q")):
                     break
     finally:
         if review is not None:

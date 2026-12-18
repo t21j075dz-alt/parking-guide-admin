@@ -4,7 +4,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 from ultralytics import YOLO
-from monitor import load_config, infer_frame, classify_spaces, overlay, DEFAULT_TRACKER
+from monitor import load_config, infer_frame, classify_spaces, DEFAULT_TRACKER
+from monitor_display import render
 from monitor import (model_classes, auxiliary_model, HEAVY_CLASSES, detector_boxes,
                      merge_auxiliary, mark_vehicle_overlap, review_weights, inside)
 from night_vision import inference_frame
@@ -54,7 +55,11 @@ def main():
                              cfg.get("detection_area"), inside, detector_boxes, confidence)
         review.observe(review.scan(frame),0,vehicles,result)
         visible = review.for_display(vehicles,result,0)
-    write_preview(Path(a.output), overlay(frame, cfg["space_zones"], result, visible, blockers, space_labels=cfg.get("space_labels"), detection_area=cfg.get("detection_area")), cv2)
+    zones = cfg["space_zones"]
+    preview = render(frame, zones, result, visible, blockers, {}, cfg.get("space_labels") or {},
+                     cfg.get("detection_area"), still=True,
+                     missing=sum(uid not in zones for uid in cfg.get("space_uids", [])))
+    write_preview(Path(a.output), preview, cv2)
     print("画像判定完了（停車・空きの確定なし、クラウド送信なし）")
     print("検出車両候補:", len(visible), "障害物候補:", len(blockers))
     print(" / ".join(uid + "=" + value for uid, value in result.items()))

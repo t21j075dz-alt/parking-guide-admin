@@ -10,19 +10,67 @@
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
   let activeProfile = null, fastPreview = false, previewGeneration = 0;
+  const screen = $("screen"), expand = $("expand"), toggle = $("detail-toggle");
+  const full = () => document.fullscreenElement === screen;
+  expand.hidden = !screen.requestFullscreen;
+  expand.onclick = async () => {
+    try {
+      if (full()) await document.exitFullscreen();
+      else await screen.requestFullscreen();
+    } catch {
+      $("action-error").textContent = "全画面に切り替えられません。ブラウザーの設定をご確認ください。";
+    }
+  };
+  document.addEventListener("fullscreenchange", () => {
+    expand.textContent = full() ? "全画面を終了" : "全画面表示";
+  });
+  function setDetails(open) {
+    $("detail").hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = open ? "詳細を閉じる" : "判定詳細";
+  }
+  toggle.onclick = () => setDetails($("detail").hidden);
+  function updateDetails(rows) {
+    toggle.hidden = !Array.isArray(rows);
+    const body = $("detail-rows");
+    body.replaceChildren();
+    if (toggle.hidden) {
+      setDetails(false);
+      return;
+    }
+    if (!rows.length) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = 6;
+      cell.textContent = "検出対象なし";
+    }
+    for (const values of rows) {
+      const row = body.insertRow();
+      for (const value of values) row.insertCell().textContent = value;
+    }
+  }
   function clearPreview() {
+    if (full()) document.exitFullscreen().catch(() => {});
+    screen.hidden = true;
+    updateDetails(null);
     previewGeneration++;
     $("preview").hidden = true;
     $("preview").removeAttribute("src");
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = "";
   }
+  new MutationObserver(() => {
+    if (document.body.dataset.adminLocked === "true") {
+      fastPreview = false;
+      clearPreview();
+    }
+  }).observe(document.body, {attributes:true, attributeFilter:["data-admin-locked"]});
   async function fetchPreview(generation) {
     const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(5000)});
     if (!r.ok) return false;
     const blob = await r.blob();
     if (generation !== previewGeneration || document.body.dataset.adminLocked === "true" || !state.remoteAccessToken) return false;
     const next = URL.createObjectURL(blob);
+    screen.hidden = false;
     $("preview").src = next; $("preview").hidden = false;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = next;
@@ -156,6 +204,8 @@
     const nextFast = eligible && running && ["live","video"].includes(status.mode) && !nextApproval;
     if (nextFast !== fastPreview) previewGeneration++;
     fastPreview = nextFast;
+    updateDetails(nextFast && state.remoteAccessToken && document.body.dataset.adminLocked !== "true"
+      ? people?.monitorRows : null);
     if (eligible) {
       if (!fastPreview && await fetchPreview(previewGeneration))
         approvalId = nextApproval?.id || null;
