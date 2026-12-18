@@ -84,3 +84,36 @@ html body .map-canvas:not(.has-photo) .map-object[data-object-type="pavementMark
 .snap-guide.object-guides {inset:0;overflow:hidden;z-index:80;background:none;}
 .object-guides div {position:absolute;width:0;height:0;}
 .object-guides i {position:absolute;top:0;left:0;transform:translate(-50%,-50%);background:#e11d48;}
+
+/* 区画編集：方眼の表示は詳細メニューを開かず切り替えられる。 */
+.editor-toolbar > .toolbar-check {display:inline-flex;align-items:center;gap:6px;min-height:32px;white-space:nowrap;}
+.editor-toolbar > .toolbar-check input {width:16px;height:16px;flex:none;accent-color:var(--accent,#00665e);}
+#parking-arrange-open {width:100%;min-height:40px;border:1px solid var(--accent);color:var(--accent);font-weight:650;margin-bottom:8px;}
+#parking-arrange-dialog {width:min(620px,calc(100vw - 24px));max-height:min(86dvh,740px);overflow:auto;box-sizing:border-box;padding:20px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:10px;}
+#parking-arrange-dialog::backdrop {background:rgb(15 23 42 / .52);}
+#parking-arrange-dialog .arrange-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+#parking-arrange-dialog h2 {font-size:1.15rem;margin:0;}
+#parking-arrange-dialog label {display:grid;gap:5px;font-size:14px;font-weight:600;}
+#parking-arrange-dialog select,#parking-arrange-dialog input[type="search"] {width:100%;min-width:0;min-height:42px;}
+.arrange-reference {padding:12px;border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:5px;background:var(--panel-2);display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+.arrange-reference span {font-variant-numeric:tabular-nums;}
+.arrange-selection {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0;}
+.arrange-selection output {margin-left:auto;font-size:13px;font-weight:650;}
+.arrange-space-list {max-height:clamp(100px,28dvh,320px);overflow:auto;border:1px solid var(--border);border-radius:6px;}
+#parking-arrange-dialog .arrange-space-option {display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:10px;min-height:44px;padding:6px 12px;border-bottom:1px solid var(--border);cursor:pointer;}
+.arrange-space-option:last-child {border-bottom:0!important;}
+#parking-arrange-dialog .arrange-space-option[hidden] {display:none;}
+.arrange-space-option:has(input:checked) {background:var(--accent-soft);}
+.arrange-space-option input {width:18px;height:18px;accent-color:var(--accent);}
+.arrange-space-option small {color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap;}
+.arrange-footer {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:12px;}
+.arrange-footer p {flex:1;min-width:160px;margin:0;font-size:13px;}
+#arrange-apply {background:var(--accent);color:var(--panel);border-color:var(--accent);min-height:42px;padding-inline:18px;}
+#arrange-apply:disabled {opacity:.5;cursor:not-allowed;}
+#parking-arrange-dialog :is(button,input,select):focus-visible {outline:3px solid var(--accent);outline-offset:2px;}
+@media(max-width:480px){#parking-arrange-dialog{padding:14px}.arrange-footer{flex-direction:column;align-items:stretch}.arrange-space-option small{font-size:12px}}
+/* 選択の輪郭は画面倍率に応じて一定にし、細かい枠の操作を妨げない。 */
+.map-object.selected {outline-width:var(--ui-selection-stroke,1px);outline-offset:0;}
+/* SVG is the single source of parking marking geometry; old CSS borders
+   otherwise duplicate the centered shared line on adjacent spaces. */
+.map-object[data-object-type="parkingSpace"]:has(> .shared-photo-marking)::before {display:none!important;}

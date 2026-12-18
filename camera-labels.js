@@ -2,7 +2,7 @@
 // 監視範囲・位置合わせで同じ番号を表示する。保存・判定のキーは常に元の UID。
 window.ParkingCameraLabels = (() => {
   function name(item) {
-    const number = mapDisplay.spaceNumber(item) || String(item.uid || "");
+    const number = String(mapDisplay.spaceNumber(item) || item.uid || "");
     const short = number.replace(/^space[_ -]?0*(\d+)$/i, "$1");
     const group = String(item.spaceGroup || "").normalize("NFKC").trim().replace(/(?:区画|列)$/u, "");
     return [group, short].filter(Boolean).join("-");
@@ -30,6 +30,9 @@ window.ParkingCameraLabels = (() => {
     if (!matrix || !matrix.a || !matrix.d || !svg.clientWidth) return;
     const {a, d} = matrix;
     const occupied = [...svg.querySelectorAll("circle, text:not(.camera-slot-label)")].map(node => node.getBoundingClientRect());
+    // Re-measure at the original font size after every viewport change.
+    for(const entry of entries){entry.text.removeAttribute("transform");entry.text.setAttribute("visibility","hidden");}
+    const viewport=svg.getBoundingClientRect();
     const measured = [...entries].sort((p,q) => Number(q.selected)-Number(p.selected))
       .map(entry => ({...entry, width:entry.text.getComputedTextLength() || 1}));
     for (const {text, corners, width} of measured) {
@@ -47,7 +50,8 @@ window.ParkingCameraLabels = (() => {
       const cx = a*x + matrix.e, cy = d*y + matrix.f;
       const w = (width/2+2)*scale, h = 9*scale;
       const box = {left:cx-w,right:cx+w,top:cy-h,bottom:cy+h};
-      const visible = scale >= .7 && !occupied.some(r => r.left < box.right && box.left < r.right &&
+      const visible = scale >= .7 && box.left >= viewport.left && box.right <= viewport.right &&
+        box.top >= viewport.top && box.bottom <= viewport.bottom && !occupied.some(r => r.left < box.right && box.left < r.right &&
         r.top < box.bottom && box.top < r.bottom);
       text.setAttribute("visibility", visible ? "visible" : "hidden");
       if (!visible) continue;

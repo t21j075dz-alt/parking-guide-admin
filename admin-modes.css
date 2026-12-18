@@ -818,3 +818,13 @@ body[data-admin-mode="upload"] .topbar :is(#undo-button,#redo-button,#save-butto
 
 #drive-connection-error,#drive-upload-blocked { border:1px solid #d97706; border-radius:8px; padding:.65rem .8rem; overflow-wrap:anywhere; margin:.35rem 0; }
 #drive-connection-error[hidden],#drive-upload-blocked[hidden] { display:none !important; }
+
+/* 管理画面と案内画面で同じ色・フォーカスの示し方を使う。 */
+body.admin-layout-ready :is(button,select,input,summary,a):focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
+body.admin-layout-ready .topbar :is(button,summary):focus-visible {outline-color:#9be5d7;}
+body.admin-layout-ready .admin-mode-tabs {scrollbar-width:thin;}
+@media(max-width:650px){
+  body.admin-layout-ready #admin-mode-nav {gap:4px;padding-inline:8px;}
+  body.admin-layout-ready .admin-mode-tabs button {min-height:44px;white-space:nowrap;font-size:13px;}
+  body.admin-layout-ready .editor-toolbar button {min-height:36px;}
+}

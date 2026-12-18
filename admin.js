@@ -1449,14 +1449,30 @@ function updateEditModeUi() {
 }
 
 /** 移動・拡大縮小・形変更を切り替え、途中のドラッグ状態を安全に解除する。 */
+/** Cancel a gesture without saving intermediate positions. */
+function cancelMapGesture() {
+  const item=getSelectedObject(), layout=getCurrentLayout();
+  if(item && state.drag) Object.assign(item,{x:state.drag.startX,y:state.drag.startY});
+  if(item && state.resize){
+    const r=state.resize;
+    if(r.canvasWidth!=null){layout.canvas.width=r.canvasWidth;layout.canvas.height=r.canvasHeight;}
+    Object.assign(item,{x:r.x,y:r.y,width:r.width,height:r.height});
+    if(r.polygonPoints)item.polygonPoints=structuredClone(r.polygonPoints);
+    for(const saved of r.siteGroup||[]){
+      const obj=layout.objects.find(o=>o.uid===saved.uid);
+      if(obj){const {uid,polygonPoints,...geometry}=saved;Object.assign(obj,geometry);if(polygonPoints)obj.polygonPoints=structuredClone(polygonPoints);}
+    }
+  }
+  if(item && state.vertexDrag?.original)item.polygonPoints=structuredClone(state.vertexDrag.original);
+  state.drag=state.resize=state.vertexDrag=null;
+}
+
 function setEditMode(mode) {
   if (!Object.prototype.hasOwnProperty.call(EDIT_MODE_HELP, mode)) {
     return;
   }
+  cancelMapGesture();
   state.editMode = mode;
-  state.drag = null;
-  state.resize = null;
-  state.vertexDrag = null;
   elements.canvas.querySelectorAll(".snap-guide").forEach((node) => node.remove());
   render();
 }
@@ -1551,7 +1567,7 @@ function nearbyShapes(item, box) {
     const x = cos*dx + sin*dy, y = cos*dy - sin*dx;
     const gap = Math.hypot(Math.max(0, Math.abs(x)-(width+box.width)/2),
                           Math.max(0, Math.abs(y)-(height+box.height)/2));
-    if (gap * state.viewScale <= 160) result.push({x, y, width, height, gap});
+    if (gap * state.viewScale <= 160) result.push({uid:other.uid, x, y, width, height, gap});
   }
   return result;
 }
@@ -1561,29 +1577,30 @@ function snapDistance(size) {
   return Math.min(8 / state.viewScale, size * .32);
 }
 
-function alignMoveAxis(size, axis, dimension, neighbors) {
-  let best = null;
+function alignMoveAxis(size, axis, dimension, neighbors, previous) {
+  const candidates = [];
   for (const other of neighbors) {
     for (const side of [-1, 1, 0]) {
       const target = other[axis] + side * other[dimension]/2;
       for (const edge of side ? [-side, side] : [0]) {
         const delta = target - edge * size/2;
-        if (Math.abs(delta) > snapDistance(size)) continue;
         const priority = !side ? 2 : side === edge ? 1 : 0;
         const score = Math.abs(delta)*state.viewScale + priority*.7 + other.gap*state.viewScale*.02;
-        if (!best || score < best.score) best = {delta, offset:edge*size/2, score};
+        candidates.push({key:other.uid+":"+side+":"+edge,delta,offset:edge*size/2,
+          distance:Math.abs(delta),limit:snapDistance(size),score});
       }
     }
   }
-  return best;
+  return ParkingArrangement.chooseSnap(candidates,previous);
 }
 
 function snapObjectPosition(item, x, y) {
   if (!elements.snapEnabled.checked) return {x, y};
   const width = item.width ?? 34, height = item.height ?? 34;
   const neighbors = nearbyShapes(item, {x, y, width, height});
-  const u = alignMoveAxis(width, "x", "width", neighbors);
-  const v = alignMoveAxis(height, "y", "height", neighbors);
+  const u = alignMoveAxis(width, "x", "width", neighbors, state.drag?.snapU);
+  const v = alignMoveAxis(height, "y", "height", neighbors, state.drag?.snapV);
+  if (state.drag) { state.drag.snapU = u?.key; state.drag.snapV = v?.key; }
   if (!u && !v) return {x:snapToGrid(x), y:snapToGrid(y)};
   const angle = (Number(item.rotation) || 0) * Math.PI / 180;
   const cos = Math.cos(angle), sin = Math.sin(angle);
@@ -1595,20 +1612,21 @@ function snapObjectPosition(item, x, y) {
 }
 
 /** 反対側の辺を固定したまま、隣の辺または同じ寸法に合わせる。 */
-function alignResizeAxis(requested, original, sign, axis, dimension, neighbors, minSize) {
+function alignResizeAxis(requested, original, sign, axis, dimension, neighbors, minSize, previous) {
   if (!sign) return {size:original};
-  let best = null;
+  const candidates = [];
   for (const other of neighbors) {
     const fixed = -sign*original/2;
     for (const side of [-1, 1, 0]) {
       const size = side ? sign*(other[axis]+side*other[dimension]/2-fixed) : other[dimension];
       const distance = Math.abs(size-requested);
-      if (size < minSize || distance > snapDistance(size)) continue;
+      if (size < minSize) continue;
       const score = distance*state.viewScale + other.gap*state.viewScale*.02 + (side ? 0 : .5);
-      if (!best || score < best.score) best = {size, score, offset:sign*size/2, equal:!side};
+      candidates.push({key:other.uid+":"+side,size,score,offset:sign*size/2,equal:!side,
+        distance,limit:snapDistance(size)});
     }
   }
-  return best ?? {size:Math.max(minSize, snapToGrid(requested))};
+  return ParkingArrangement.chooseSnap(candidates,previous) ?? {size:Math.max(minSize, snapToGrid(requested))};
 }
 
 /** 赤い線は実際の接合辺を通す。寸法がそろったときは向かい合う2辺を示す。 */
@@ -1781,8 +1799,8 @@ function resizeConnectedSiteGroup(item, layout, newWidth, newHeight) {
 
   const maxX = Math.max(...updated.map((object) => object.x + object.width));
   const maxY = Math.max(...updated.map((object) => object.y + object.height));
-  layout.canvas.width = Math.min(6000, Math.max(layout.canvas.width, Math.ceil(maxX + 20)));
-  layout.canvas.height = Math.min(6000, Math.max(layout.canvas.height, Math.ceil(maxY + 20)));
+  layout.canvas.width = Math.min(6000, Math.max(resize.canvasWidth, Math.ceil(maxX + 20)));
+  layout.canvas.height = Math.min(6000, Math.max(resize.canvasHeight, Math.ceil(maxY + 20)));
 
   updated.forEach((object) => {
     object.x = Number(object.x.toFixed(2));
@@ -1906,6 +1924,7 @@ function startVertexDrag(event) {
   const points = getPolygonPoints(item);
   if (!points) return;
 
+  const original = structuredClone(points);
   let vertexIndex = Number(event.currentTarget.dataset.vertexIndex);
   if (!Number.isInteger(vertexIndex)) {
     const edgeIndex = Number(event.currentTarget.dataset.edgeIndex);
@@ -1923,6 +1942,7 @@ function startVertexDrag(event) {
   state.vertexDrag = {
     pointerId: event.pointerId,
     vertexIndex,
+    original,
     startClientX: event.clientX,
     startScrollX: elements.canvasScroll.scrollLeft,
     startScrollY: elements.canvasScroll.scrollTop,
@@ -2226,6 +2246,7 @@ function endVertexDrag(event) {
   if (!state.vertexDrag || event.pointerId !== state.vertexDrag.pointerId) return false;
 
   const item = getSelectedObject();
+  if (event.type === "pointercancel") { cancelMapGesture(); render(); return true; }
   state.vertexDrag = null;
   elements.canvas.querySelectorAll(".snap-guide").forEach((node) => node.remove());
 
@@ -2261,7 +2282,7 @@ function addResizeHandles(node, item) {
 function startResize(event) {
   event.stopPropagation();
   event.preventDefault();
-  if (!["resize","move"].includes(state.editMode)) {
+  if (event.button !== 0 || !["resize","move"].includes(state.editMode)) {
     return;
   }
   const node = event.currentTarget.closest(".map-object");
@@ -2279,6 +2300,9 @@ function startResize(event) {
 
   state.resize = {
     pointerId: event.pointerId,
+    moved: false,
+    canvasWidth:getCurrentLayout().canvas.width,
+    canvasHeight:getCurrentLayout().canvas.height,
     direction: event.currentTarget.dataset.resizeDirection,
     startClientX: event.clientX,
     startScrollX: elements.canvasScroll.scrollLeft,
@@ -2315,6 +2339,8 @@ function moveResize(event) {
   }
   const dx = (event.clientX - state.resize.startClientX + (elements.canvasScroll.scrollLeft || 0) - (state.resize.startScrollX || 0)) / state.resize.scale;
   const dy = (event.clientY - state.resize.startClientY + (elements.canvasScroll.scrollTop || 0) - (state.resize.startScrollY || 0)) / state.resize.scale;
+  if (!state.resize.moved && Math.hypot(dx,dy)*state.resize.scale < 3) return;
+  state.resize.moved = true;
   const radians = state.resize.rotation * Math.PI / 180;
   const localDx = dx * Math.cos(radians) + dy * Math.sin(radians);
   const localDy = -dx * Math.sin(radians) + dy * Math.cos(radians);
@@ -2326,10 +2352,11 @@ function moveResize(event) {
   const requestedHeight = sy === 0 ? state.resize.height : state.resize.height + sy * localDy;
   const align = elements.snapEnabled.checked && !event.altKey;
   const neighbors = align ? nearbyShapes(item, state.resize) : [];
-  const u = align ? alignResizeAxis(requestedWidth, state.resize.width, sx, "x", "width", neighbors, minSize)
+  const u = align ? alignResizeAxis(requestedWidth, state.resize.width, sx, "x", "width", neighbors, minSize, state.resize.snapU)
                   : {size:Math.max(minSize, requestedWidth)};
-  const v = align ? alignResizeAxis(requestedHeight, state.resize.height, sy, "y", "height", neighbors, minSize)
+  const v = align ? alignResizeAxis(requestedHeight, state.resize.height, sy, "y", "height", neighbors, minSize, state.resize.snapV)
                   : {size:Math.max(minSize, requestedHeight)};
+  state.resize.snapU = u.key; state.resize.snapV = v.key;
   const newWidth = u.size, newHeight = v.size;
 
   if (resizeConnectedSiteGroup(item, layout, newWidth, newHeight)) {
@@ -2384,7 +2411,10 @@ function endResize(event) {
   if (!state.resize || event.pointerId !== state.resize.pointerId) {
     return false;
   }
+  const resize = state.resize;
+  if (event.type === "pointercancel") { cancelMapGesture(); render(); return true; }
   state.resize = null;
+  if (!resize.moved) { render(); return true; }
   syncLinkedRoadSigns(getCurrentLayout());
   syncRoadTrafficControls(getCurrentLayout());
   saveLocal();
@@ -2887,7 +2917,9 @@ function startDrag(event) {
     startClientY: event.clientY,
     startX: item.x,
     startY: item.y,
+    moved: false,
   };
+  elements.canvas.focus({preventScroll:true});
   event.currentTarget.setPointerCapture(event.pointerId);
   event.preventDefault();
   elements.canvas.querySelectorAll(".map-object").forEach((node) => {
@@ -2910,6 +2942,9 @@ function moveDrag(event) {
     + (event.clientX - state.drag.startClientX + (elements.canvasScroll.scrollLeft || 0) - (state.drag.startScrollX || 0)) / state.drag.scale;
   const rawY = state.drag.startY
     + (event.clientY - state.drag.startClientY + (elements.canvasScroll.scrollTop || 0) - (state.drag.startScrollY || 0)) / state.drag.scale;
+  if (!state.drag.moved && Math.hypot(rawX-state.drag.startX,rawY-state.drag.startY)*state.drag.scale < 3) return;
+  state.drag.moved = true;
+  if (event.altKey || !elements.snapEnabled.checked) { state.drag.snapU = state.drag.snapV = null; }
   const initialPosition = clampObjectPosition(item, rawX, rawY, layout);
   const snapped = event.altKey ? initialPosition : snapObjectPosition(item, initialPosition.x, initialPosition.y);
   const finalPosition = clampObjectPosition(item, snapped.x, snapped.y, layout);
@@ -2935,7 +2970,10 @@ function endDrag(event) {
   }
   const item = getSelectedObject();
   const layout = getCurrentLayout();
+  const drag = state.drag;
+  if (event.type === "pointercancel") { cancelMapGesture(); render(); return; }
   state.drag = null;
+  if (!drag.moved) { render(); return; }
   elements.canvas.querySelectorAll(".snap-guide").forEach((node) => node.remove());
 
   if (item?.objectType === "roadSign") {
@@ -3606,7 +3644,7 @@ async function loadRemoteLayouts() {
     const incoming = Object.fromEntries(rows.map((row) => [row.facility_id, row.layout_data]));
     validateLayoutCollection(incoming);
     // 読み込み待ち中の編集を古いクラウドデータで消さない。
-    if (localRevision !== state.localRevision) {
+    if (localRevision !== state.localRevision || state.drag || state.resize || state.vertexDrag) {
       updateCloudStatus("読み込み中に編集されたため反映を中止しました。編集を保存してから再読込してください。");
       return;
     }
@@ -4088,7 +4126,7 @@ function renderMunicipalityOptions(prefecture) {
 
 function changePrefecture(resetMunicipality = true) {
   if (resetMunicipality) renderMunicipalityOptions(elements.prefectureSelect.value);
-  state.drag=state.resize=state.vertexDrag=null;
+  cancelMapGesture();
   state.selectedUid = null;
   state.backgroundEdit = false;
   state.backgroundDrag = null;
@@ -4101,7 +4139,7 @@ function changePrefecture(resetMunicipality = true) {
 
 /** 施設変更時に対応するレイアウトへ編集対象を切り替える。 */
 function changeFacility() {
-  state.drag=state.resize=state.vertexDrag=null;
+  cancelMapGesture();
   state.facilityId = elements.facilitySelect.value;
   if(liveMonitor.panel?.open){
     liveMonitorSequence++;
@@ -4328,7 +4366,9 @@ document.querySelector("#import-file").addEventListener("change", async (event) 
 elements.themeButton.addEventListener("click", () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
 
 document.addEventListener("keydown", (event) => {
-  if (event.target.matches("input, select, textarea")) {
+  if (event.defaultPrevented || document.body.dataset.adminLocked === "true" ||
+      (document.body.dataset.adminMode && document.body.dataset.adminMode !== "map") ||
+      state.drag || state.resize || state.vertexDrag || document.querySelector("dialog[open]") || event.target.closest("input,select,textarea,[contenteditable]")) {
     return;
   }
   if (event.key === "Delete" || event.key === "Backspace") {

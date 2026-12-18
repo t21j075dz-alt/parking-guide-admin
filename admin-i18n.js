@@ -1,7 +1,20 @@
 "use strict";
 // Translate application labels only; input values and saved names stay untouched.
 window.AdminI18n = (() => {
-  const pairs = `区画管理|Spaces
+  const pairs = `複数区画を整列・同じ寸法にする|Arrange or resize multiple spaces
+複数区画の配置|Arrange parking spaces
+基準区画|Reference space
+変更内容|Action
+横一列・同じ寸法|Side by side · same size
+縦一列・同じ寸法|Front to back · same size
+位置と向きは維持・同じ寸法|Same size · keep centers and angles
+基準区画は動かしません。列に並べるときは元の順序を維持し、隣の線を重ねます。|Keep the reference fixed. Rows keep their original order and share edges.
+対象区画を検索|Find target spaces
+区画番号・列名|Space number or row
+表示中をすべて選択|Select visible spaces
+変更する区画|Target spaces
+変更を適用|Apply changes
+区画管理|Spaces
 カメラ管理|Cameras
 空き状況|Availability
 実験録画判定|Recording experiments

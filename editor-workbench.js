@@ -118,10 +118,10 @@ window.ParkingEditor = (() => {
     for(const facility of candidates){const button=document.createElement('button');button.type='button';button.textContent=getFacilityDisplayName(facility);button.addEventListener('click',()=>{elements.prefectureSelect.value=facility.prefecture;renderFacilityOptions(facility.prefecture,facility.id);changeFacility();list.replaceChildren();$('facility-search').value='';});list.append(button);}
   });
   document.addEventListener('keydown',event=>{
-    if(event.target.matches('input,textarea,select,[contenteditable="true"]'))return;
+    if(event.defaultPrevented||document.body.dataset.adminLocked==='true'||(document.body.dataset.adminMode&&document.body.dataset.adminMode!=='map')||document.querySelector('dialog[open]')||event.target.closest('input,textarea,select,[contenteditable]'))return;
     const key=event.key.toLowerCase();
-    if((event.ctrlKey||event.metaKey)&&(key==='z'||key==='y')){event.preventDefault();travel(key==='y'||event.shiftKey);}
-    if(event.key==='Escape'){state.backgroundEdit=false;state.drag=state.resize=state.vertexDrag=null;setEditMode('move');}
+    if(!state.drag&&!state.resize&&!state.vertexDrag&&(event.ctrlKey||event.metaKey)&&(key==='z'||key==='y')){event.preventDefault();travel(key==='y'||event.shiftKey);}
+    if(event.key==='Escape'){state.backgroundEdit=false;setEditMode('move');}
   });
   // Spaceなしでも中ボタンで配置図を移動できる。写真の位置は変更しない。
   elements.canvasScroll.addEventListener('pointerdown',event=>{if(event.button!==1)return;event.preventDefault();pan={id:event.pointerId,x:event.clientX,y:event.clientY,left:elements.canvasScroll.scrollLeft,top:elements.canvasScroll.scrollTop};elements.canvasScroll.setPointerCapture(event.pointerId);});
@@ -129,6 +129,64 @@ window.ParkingEditor = (() => {
   for(const name of ['pointerup','pointercancel'])elements.canvasScroll.addEventListener(name,()=>pan=null);
   // Ctrl/Cmd+ホイールは写真倍率ではなく表示倍率だけを変更。
   elements.canvasScroll.addEventListener('wheel',event=>{if(!event.ctrlKey&&!event.metaKey)return;event.preventDefault();event.stopPropagation();applyViewScale(state.viewScale*(event.deltaY<0?1.15:1/1.15),true);},{passive:false,capture:true});
-  window.addEventListener('resize',()=>requestAnimationFrame(fitObjects));
+  window.addEventListener('resize',()=>{if(!state.drag&&!state.resize&&!state.vertexDrag)requestAnimationFrame(()=>{if(!state.drag&&!state.resize&&!state.vertexDrag)applyViewScale(state.viewScale,true);});});
+  // 基準区画を固定し、対象だけをまとめて変更する。開いている間に施設・設定が変われば中止。
+  const arrangeDialog=$('parking-arrange-dialog'), arrangeList=$('arrange-space-list');
+  let arrangeSnapshot=null, arrangeFacility=null, arrangeReference=null;
+  const say=(ja,en)=>document.documentElement.lang==='en'?en:ja;
+  function selectedTargets(){return [...arrangeList.querySelectorAll('input:checked')].map(box=>box.value);}
+  function arrangementPreview(){
+    const ids=selectedTargets();
+    $('arrange-count').textContent=say(ids.length+'区画を選択中',ids.length+' selected');
+    const mode=$('arrange-mode').value;
+    if(!arrangeSnapshot||!ids.length){$('arrange-feedback').textContent=say('対象区画を選択してください。','Choose target spaces.');$('arrange-apply').disabled=true;return null;}
+    const plan=ParkingArrangement.plan(arrangeSnapshot,arrangeReference,ids,mode);
+    const name=uid=>mapDisplay.displaySpaceName(arrangeSnapshot.objects.find(o=>o.uid===uid)||{uid});
+    const messages={
+      outside:say('図面の外に出る区画があります：','Outside map: ')+name(plan.uid),
+      overlap:say('別の区画に重なります：','Overlapping spaces: ')+name(plan.uid)+' / '+name(plan.other),
+      selection:say('対象区画が正しくありません。','Invalid selection.')
+    };
+    $('arrange-feedback').textContent=plan.error?(messages[plan.error]||say('配置を確認できません。','Cannot arrange.')):say('配置可能です。区画番号・種類・状態は維持します。','Ready. Numbers, types and states are preserved.');
+    $('arrange-apply').disabled=!!plan.error;
+    return plan;
+  }
+  function filterArrange(){
+    const query=$('arrange-search').value.trim().normalize('NFKC').toLowerCase();
+    for(const row of arrangeList.children)row.hidden=!!query&&!row.textContent.normalize('NFKC').toLowerCase().includes(query);
+  }
+  $('parking-arrange-open').addEventListener('click',()=>{
+    const item=getSelectedObject(),layout=getCurrentLayout();
+    if(!layout||item?.objectType!=='parkingSpace'||isObjectLocked(item))return;
+    arrangeReference=item.uid;arrangeFacility=state.facilityId;arrangeSnapshot=structuredClone(layout);
+    $('arrange-reference').textContent=mapDisplay.displaySpaceName(item)+' · '+(item.width*getLayoutScale(layout)).toFixed(2)+' × '+(item.height*getLayoutScale(layout)).toFixed(2)+' m';
+    $('arrange-search').value='';$('arrange-mode').value='row';arrangeList.replaceChildren();
+    for(const obj of layout.objects.filter(o=>o.objectType==='parkingSpace'&&o.uid!==item.uid&&!isObjectLocked(o))){
+      const row=document.createElement('label');row.className='arrange-space-option';
+      const box=document.createElement('input');box.type='checkbox';box.value=obj.uid;
+      const name=document.createElement('span');name.textContent=mapDisplay.displaySpaceName(obj);
+      const dims=document.createElement('small');dims.textContent=(obj.width*getLayoutScale(layout)).toFixed(2)+' × '+(obj.height*getLayoutScale(layout)).toFixed(2)+' m';
+      row.append(box,name,dims);arrangeList.append(row);
+    }
+    arrangementPreview();arrangeDialog.showModal();
+  });
+  arrangeList.addEventListener('change',arrangementPreview);
+  $('arrange-mode').addEventListener('change',arrangementPreview);
+  $('arrange-search').addEventListener('input',filterArrange);
+  $('arrange-select-visible').addEventListener('click',()=>{for(const row of arrangeList.children)if(!row.hidden)row.querySelector('input').checked=true;arrangementPreview();});
+  $('arrange-clear').addEventListener('click',()=>{for(const box of arrangeList.querySelectorAll('input'))box.checked=false;arrangementPreview();});
+  $('arrange-close').addEventListener('click',()=>arrangeDialog.close());
+  $('arrange-apply').addEventListener('click',()=>{
+    const current=getCurrentLayout();
+    if(state.facilityId!==arrangeFacility||JSON.stringify(current)!==JSON.stringify(arrangeSnapshot)){
+      $('arrange-feedback').textContent=say('編集中のデータが変わりました。閉じてやり直してください。','The map changed. Close and reopen this dialog.');$('arrange-apply').disabled=true;return;
+    }
+    const plan=arrangementPreview();
+    if(!plan||plan.error)return;
+    for(const change of plan.changes){const item=current.objects.find(o=>o.uid===change.uid);Object.assign(item,change);}
+    saveLocal();arrangeDialog.close();render();
+    $('editor-message').textContent=say(plan.changes.length+'区画の配置を更新しました。',plan.changes.length+' spaces updated.');
+  });
+  arrangeDialog.addEventListener('close',()=>{arrangeSnapshot=null;arrangeList.replaceChildren();});
   refresh();return {record,refresh,travel,calibrate,setMeters,fitObjects,focusSelected,resetHistory:()=>{histories.clear();lastFacility=null;}};
 })();
