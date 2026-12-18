@@ -20,6 +20,7 @@ import webbrowser
 
 from admin_vision_contract import PROFILES, PROJECT_URL, map_facility, validate_ids, validate_layout, validate_profile
 from pedestrian_flow import gate_settings, daily_history
+from admin_camera_preview import CameraManager, validate_camera
 
 VISION = Path(__file__).resolve().parent
 ROOT = VISION.parent
@@ -59,6 +60,7 @@ def write_job_token(directory, token):
 LOCK = threading.RLock()
 LOG = deque(maxlen=100)
 WORK = Path(tempfile.mkdtemp(prefix="parking-admin-"))
+CAMERAS = CameraManager(WORK)
 JOB = {"process": None, "mode": "", "profile": "", "exit": None, "directory": None}
 
 def read_config(profile):
@@ -99,12 +101,15 @@ def register(profile, data):
         if type(camera) is not int or not 0 <= camera <= 99 or data.get("external") is not True:
             raise ValueError("外付けカメラ番号を確認してください")
         kind = "camo" if profile == "camo" else "usb"
-        if config.get("source") != camera or config.get("camera_kind") != kind:
+        backend = data.get("backend", config.get("camera_backend", "auto"))
+        validate_camera(camera, backend)
+        if (config.get("source") != camera or config.get("camera_kind") != kind
+                or config.get("camera_backend", "auto") != backend):
             config.update(space_zones={}, entry_zone=[], exit_zone=[], safety_monitor_zone=[], pedestrian_gate={})
             for key in ("calibration_capture", "map_alignment", "initial_empty_verified_at"):
                 config.pop(key, None)
             config["initially_confirmed_empty_uids"] = []
-        config.update(source=camera, camera_kind=kind, camera_verified_external=True)
+        config.update(source=camera, camera_kind=kind, camera_backend=backend, camera_verified_external=True)
     else:
         config.update(source=-1, camera_verified_external=False, camera_snapshots_enabled=False,
                       public_snapshots_enabled=False, video_demo_only=True)
@@ -193,6 +198,9 @@ def running():
 def launch(data):
     if running():
         raise ValueError("別の判定・校正が実行中です")
+    if CAMERAS.status()["scanning"]:
+        raise ValueError("カメラ検索が完了するまでお待ちください")
+    CAMERAS.stop()
     directory = Path(tempfile.mkdtemp(dir=WORK))
     try:
         command, auth = build_command(data, directory)
@@ -276,6 +284,13 @@ class Handler(BaseHTTPRequestHandler):
                 finally: archive.unlink(missing_ok=True)
                 return
             with LOCK:
+                if path == "/api/vision/cameras/status":
+                    return self.json(CAMERAS.status())
+                if path.startswith("/api/vision/cameras/frame/"):
+                    frame = CAMERAS.frame(path.rsplit("/", 1)[-1])
+                    if frame:
+                        return self.send_bytes(200, frame, "image/jpeg")
+                    return self.json({"error":"新しい映像を待機中"}, 404)
                 if path == "/api/vision/status":
                     if running() and JOB["directory"] and (JOB["directory"]/"access.token").exists():
                         write_job_token(JOB["directory"],self.access_token())
@@ -284,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                         try:
                             _, cfg = read_config(p)
                             profiles[p] = {"registered": True, "zones":len(cfg.get("space_zones",{})),
-                                           "camera":cfg.get("source"), "cameraId":cfg["camera_id"], "facility":cfg["facility_id"],
+                                           "camera":cfg.get("source"), "backend":cfg.get("camera_backend", "auto"), "cameraId":cfg["camera_id"], "facility":cfg["facility_id"],
                                            "gate":cfg.get("pedestrian_gate") or {},
                                            "history":daily_history(cfg["facility_id"],cfg["camera_id"]) if p in ("usb","camo") else []}
                         except (OSError, ValueError):
@@ -346,7 +361,29 @@ class Handler(BaseHTTPRequestHandler):
                     # Google/OAuth errors can contain sensitive URLs or credential details.
                     return self.json({"error":"Google Driveの操作に失敗しました。接続・空き容量・認証期限を確認して再試行してください。"},400)
             with LOCK:
-                if action == "/api/vision/stop":
+                if action == "/api/vision/cameras/scan":
+                    if running():
+                        raise ValueError("判定・校正を停止してから検索してください")
+                    CAMERAS.scan(data.get("backend"), data.get("extra"))
+                    return self.json(CAMERAS.status())
+                elif action == "/api/vision/cameras/preview":
+                    if running():
+                        raise ValueError("判定・校正を停止してからプレビューしてください")
+                    profile = data.get("profile")
+                    if profile not in ("usb", "camo"):
+                        raise ValueError("ライブカメラの入力設定を選択してください")
+                    try:
+                        _, cfg = read_config(profile)
+                    except FileNotFoundError:
+                        cfg = {}
+                    key = CAMERAS.start(data.get("number"), data.get("backend"), profile, cfg)
+                    return self.json({"id": key})
+                elif action == "/api/vision/cameras/stop":
+                    preview_id = data.get("id")
+                    if not isinstance(preview_id, str) or not re.fullmatch(r"[a-f0-9]{32}", preview_id):
+                        raise ValueError("プレビューIDが不正です")
+                    CAMERAS.stop(preview_id)
+                elif action == "/api/vision/stop":
                     if running() and JOB["mode"] in ("live", "video"):
                         (JOB["directory"]/"stop").touch()
                     elif running():
@@ -385,6 +422,7 @@ def main():
             pass
         finally:
             with LOCK:
+                CAMERAS.close()
                 if running() and JOB["mode"] in ("live", "video"):
                     (JOB["directory"]/"stop").touch()
             if JOB["process"] is not None:

@@ -45,6 +45,7 @@
   "parking-vision/README.md",
   "parking-vision/SEGMENTATION-PREVIEW.md",
   "parking-vision/VEHICLE-MASK-TRAINING.md",
+  "parking-vision/admin_camera_preview.py",
   "parking-vision/admin_image.py",
   "parking-vision/admin_vision_contract.py",
   "parking-vision/admin_vision_server.py",

@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261211-snap-2"></script>
+<script defer src="./admin-vision-control.js?v=20261218-camera-live"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -40,7 +40,7 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261211-recording-tab-1">
+<link rel="stylesheet" href="./admin-modes.css?v=20261218-camera-live">
 <script defer src="./admin-modes.js?v=20261211-recording-tab-1"></script>
 <script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
@@ -118,8 +118,18 @@
 </select></label>
 <p id="vision-profile-status" class="muted"></p>
 <div class="vision-camera-settings">
-<label data-vision-live-only>カメラ番号（USB/Camoの登録時）<input id="vision-camera" type="number" min="0" max="99" value="0"></label>
-<label class="check-row" data-vision-live-only><input id="vision-external" type="checkbox">外付けカメラを実機で確認した</label>
+<section class="vision-raw-camera" data-vision-live-only aria-labelledby="vision-camera-title">
+<h3 id="vision-camera-title">接続カメラとリアルタイム映像</h3>
+<p class="muted">研究PCで映像を取得できるカメラを検索します。検索では内蔵カメラも一時的に開く場合があります。映像はこのPC内だけで確認できます。</p>
+<div class="tool-list"><label>接続方式<select id="vision-camera-backend"><option value="dshow">DirectShow</option><option value="msmf">Media Foundation</option><option value="auto">自動</option></select></label><button type="button" id="vision-camera-scan">カメラを再検索</button></div>
+<label>検出したカメラ<select id="vision-camera-select"><option value="">カメラを選択</option></select></label>
+<p id="vision-camera-status" role="status" aria-live="polite" class="muted">検索待機中</p>
+<details><summary>番号を手動指定</summary><label>カメラ番号<input id="vision-camera" type="number" min="0" max="99" step="1" value="0"></label></details>
+<div class="tool-list"><button type="button" id="vision-camera-show">映像を表示</button><button type="button" id="vision-camera-stop" disabled>プレビュー停止</button></div>
+<div class="vision-raw-frame"><img id="vision-camera-frame" alt="選択中のカメラのリアルタイム映像" hidden><span id="vision-camera-placeholder">カメラを選択すると映像を表示します</span></div>
+<p class="muted">USB/Camoの種類は映像と機器で確認してください。番号だけでは内蔵・外付けを区別できません。</p>
+<label class="check-row"><input id="vision-external" type="checkbox" disabled>選択した映像が外付けカメラ（USB/Camo）であることを確認した</label>
+</section>
 <button type="button" id="vision-register">選択施設の区画・入力を登録</button>
 <details><summary>歩行者の出入口</summary>
 <p class="muted">元映像の左上を0,0、右下を1,1としてラインの両端と施設内側の点を指定します。実際の人の出入口を1か所設定。画角変更時は再設定してください。</p>

@@ -769,3 +769,14 @@ summary > .help-button {
 #vision-control-panel [data-vision-recording-only][hidden],
 #vision-control-panel [data-vision-live-only][hidden] { display: none !important; }
 body[data-admin-mode="experiment"] .topbar :is(#undo-button,#redo-button,#save-button) { display: none; }
+
+/* ローカルカメラの原映像は画角を切り抜かずに表示。 */
+.vision-raw-camera { display:grid; gap:.6rem; margin:.75rem 0; min-width:0; }
+.vision-raw-camera[hidden], .vision-raw-frame img[hidden], .vision-raw-frame span[hidden] { display:none !important; }
+.vision-raw-camera h3 { margin:0; }
+.vision-raw-camera p { margin:.2rem 0; }
+.vision-raw-camera .tool-list { display:flex; flex-wrap:wrap; align-items:end; gap:.5rem; }
+.vision-raw-camera .tool-list label { flex:1 1 11rem; }
+.vision-raw-frame { display:grid; place-items:center; width:100%; min-height:9rem; background:#141b25; color:#e2e8f0; border-radius:8px; overflow:hidden; }
+.vision-raw-frame img { display:block; width:100%; height:auto; max-height:65vh; object-fit:contain; }
+.vision-raw-frame span { padding:1rem; text-align:center; }

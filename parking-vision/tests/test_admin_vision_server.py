@@ -2,6 +2,8 @@
 import http.client
 import json
 import threading
+import tempfile
+from pathlib import Path
 import unittest
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
@@ -50,6 +52,37 @@ class AdminVisionServerTests(unittest.TestCase):
         headers["Origin"] = self.origin
         with patch.object(controller,"running",return_value=False):
             self.assertEqual(self.request("POST","/api/vision/stop",headers,"{}")[0],200)
+
+    def test_raw_camera_requires_admin_and_is_blocked_during_yolo(self):
+        self.assertEqual(self.request("GET","/api/vision/cameras/status")[0],403)
+        self.assertEqual(self.request("GET","/api/vision/cameras/frame/unknown")[0],403)
+        headers = {"X-Parking-Admin":controller.TOKEN,"Authorization":"Bearer test-admin-access",
+                   "Content-Type":"application/json","Origin":self.origin}
+        self.assertEqual(self.request("GET","/api/vision/cameras/status",headers)[0],200)
+        self.assertEqual(self.request("GET","/api/vision/cameras/frame/unknown",headers)[0],404)
+        with patch.object(controller,"running",return_value=True):
+            for action in ("preview","scan"):
+                self.assertEqual(self.request("POST","/api/vision/cameras/"+action,headers,"{}")[0],400)
+        with patch.object(controller,"running",return_value=False):
+            self.assertEqual(self.request("POST","/api/vision/cameras/preview",headers,
+                json.dumps({"profile":"nikko_video","number":0,"backend":"auto"}))[0],400)
+
+    def test_backend_change_invalidates_calibration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"config.json"
+            cfg={"facility_id":"home-test-001","camera_id":"home-camera-01","source":0,
+                 "camera_kind":"usb","camera_backend":"dshow","camera_verified_external":True,
+                 "space_uids":["space_a"],"space_zones":{"space_a":[[0,0],[1,1]]},
+                 "calibration_capture":{"source":0},"entry_zone":[[0,0]],
+                 "initially_confirmed_empty_uids":["space_a"]}
+            path.write_text(json.dumps(cfg),encoding="utf-8")
+            with patch.object(controller,"VISION",Path(temp)):
+                controller.register("usb",{"ids":["space_a"],"camera":0,"backend":"auto","external":True})
+                actual=json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(actual["camera_backend"],"auto")
+            self.assertEqual(actual["space_zones"],{})
+            self.assertNotIn("calibration_capture",actual)
+            self.assertEqual(actual["initially_confirmed_empty_uids"],[])
 
     def test_never_serves_private_files(self):
         for path in ["/parking-vision/config.json","/parking-vision/config.example.json","/.git/config","/../config.json","/README.md"]:

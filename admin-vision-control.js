@@ -10,6 +10,9 @@
   let activeProfile = null;
   let lastMode = "";
   let gatePhotoUrl = "", gateStep = 0, gatePhotoReady = false, gatePhotoProfile = "";
+  let cameraBusy=false, cameraScanning=false, cameraRows=[], rawId="", rawUrl="", rawGeneration=0;
+  let cameraReady=false, cameraProfile="", cameraVisit=false, rawFrameSeen=false;
+  let cameraBackends=["dshow","msmf","auto"], cameraDefault="dshow";
   const expected = {usb:"home-test-001",camo:"home-test-001",home_video:"home-test-001",nikko_video:"nikko-test-001"};
   async function api(action, body, timeout=10000) {
     const response = await fetch("/api/vision/" + action, {
@@ -51,6 +54,7 @@
     $("approve").disabled = busy || !approvalId;
     $("gate-photo").disabled = busy || !gatePhotoReady;
     driveSync();
+    cameraSync();
   }
   async function refresh() {
     const status = await api("status");
@@ -65,6 +69,7 @@
       gatePhotoProfile = "";
     }
     const p = profiles[$("profile").value];
+    initializeCameraProfile(p);
     const people = status.profile === $("profile").value ? status.pedestrian : null;
     $("pedestrian").textContent = people ? (people.recorded ? "録画・周回内" : !people.persistent ? "テスト（保存なし）" : people.business_open ? "営業中" : "営業時間外／未登録") + "｜入 " + people.entered + " / 退 " + people.exited + " / 確認済み歩行者 " + people.visible + (people.configured ? "" : "｜出入口未登録") + (running ? "" : "（最終結果）") : "歩行者集計：未実行";
     $("history").textContent = (p.history || []).length ? "営業日別・このカメラ（直近30記録日）\n" + p.history.map(r=>r.day+"：入 "+r.entered+" / 退 "+r.exited).join("\n") : "営業日別の保存記録なし";
@@ -99,11 +104,12 @@
     sync();
   }
   async function act(action, build) {
-    if (busy || driveBusy) return;
+    if (busy || driveBusy || cameraBusy || cameraScanning) return;
     busy = true; sync();
     $("action-error").textContent = "";
     try {
       const payload = build();
+      if (action === "start") await releaseRaw(false);
       if (payload.mode === "calibrate") {
         $("log").closest("details").open = true;
         $("job").textContent = "校正画面を起動しています…";
@@ -112,6 +118,176 @@
       await refresh();
     } catch (e) { $("action-error").textContent = e.message; }
     finally { busy = false; sync(); }
+  }
+
+  // Raw device preview is separate from YOLO output and never publishes to Supabase.
+  function rawVisible() {
+    return cameraReady && !!state.remoteAccessToken && document.body.dataset.adminLocked !== "true" &&
+      document.body.dataset.adminMode === "camera" && !document.hidden &&
+      $("profile").value !== "home_video" && $("profile").value !== "nikko_video" &&
+      $("control-panel")?.open;
+  }
+  function initializeCameraProfile(p) {
+    if (cameraProfile === $("profile").value || !cameraBackends.length) return;
+    cameraProfile = $("profile").value;
+    $("external").checked = false;
+    const n = p?.camera;
+    $("camera").value = Number.isInteger(n) && n >= 0 ? String(n) : "0";
+    $("camera-backend").value = cameraBackends.includes(p?.backend) ? p.backend : cameraDefault;
+    cameraRows = [];
+    drawCameraRows();
+  }
+  function cameraSync() {
+    const live = !["home_video","nikko_video"].includes($("profile").value);
+    const locked = busy || driveBusy || running || cameraBusy || cameraScanning;
+    for (const id of ["camera-scan","camera-show","camera-select","camera-backend","camera"])
+      $(id).disabled = locked || !cameraReady;
+    $("camera-stop").disabled = !rawId || cameraBusy;
+    if(cameraBusy || cameraScanning) $("profile").disabled = true;
+    $("external").disabled = locked || !rawFrameSeen;
+    if (live && (cameraBusy || cameraScanning)) {
+      $("register").disabled = $("calibrate").disabled = $("start").disabled = true;
+    }
+  }
+  function drawCameraRows() {
+    const select = $("camera-select");
+    select.replaceChildren(new Option("カメラを選択", ""));
+    for (const row of cameraRows) {
+      select.add(new Option("カメラ "+row.number+" ｜ "+row.width+"×"+row.height+" ｜ "+row.backend.toUpperCase(), String(row.number)));
+    }
+    select.value = "";
+  }
+  function clearRawImage() {
+    $("camera-frame").hidden = true;
+    $("camera-frame").removeAttribute("src");
+    $("camera-placeholder").hidden = false;
+    if (rawUrl) URL.revokeObjectURL(rawUrl);
+    rawUrl = "";
+    rawFrameSeen = false;
+    $("external").checked = false;
+  }
+  async function releaseRaw(clear=true) {
+    const old = rawId;
+    rawId = "";
+    rawGeneration++;
+    if (clear) clearRawImage();
+    else {
+      // Starting YOLO releases the source, even when the user's check is retained.
+      $("camera-frame").hidden = true;
+      $("camera-frame").removeAttribute("src");
+      $("camera-placeholder").hidden = false;
+      if (rawUrl) URL.revokeObjectURL(rawUrl);
+      rawUrl = ""; rawFrameSeen = false;
+    }
+    if (old) {
+      try { await api("cameras/stop", {id:old}, 5000); }
+      catch (_) { /* The server releases the source when the lease expires. */ }
+    }
+  }
+  async function doCameraScan() {
+    if (cameraBusy || cameraScanning || running || busy || driveBusy || !rawVisible()) return;
+    cameraBusy=true; sync();
+    try {
+      await releaseRaw();
+      cameraRows=[]; drawCameraRows();
+      $("camera-status").textContent="接続カメラを検索中…（最大40秒程度）";
+      const n=Number($("camera").value);
+      const result=await api("cameras/scan",{backend:$("camera-backend").value,extra:Number.isInteger(n)&&n>=0&&n<=99?n:0});
+      cameraScanning=result.scanning;
+    } catch(e) { $("camera-status").textContent=e.message; }
+    finally { cameraBusy=false;sync(); }
+  }
+  async function showRaw() {
+    if (cameraBusy || cameraScanning || running || busy || driveBusy || !rawVisible()) return;
+    cameraBusy=true;sync();
+    try {
+      await releaseRaw();
+      const generation=rawGeneration;
+      const profile=$("profile").value, number=Number($("camera").value), backend=$("camera-backend").value;
+      if (!$("camera").value.trim() || !Number.isInteger(number)||number<0||number>99) throw Error("0〜99のカメラ番号を選択してください");
+      $("camera-status").textContent="カメラ "+number+" に接続中…";
+      const result=await api("cameras/preview",{profile,number,backend});
+      if (generation !== rawGeneration || !rawVisible() || profile!==$("profile").value) {
+        await api("cameras/stop",{id:result.id});return;
+      }
+      rawId=result.id;
+      rawLastFrame=Date.now();
+    } catch(e) { $("camera-status").textContent=e.message; }
+    finally { cameraBusy=false;sync(); }
+  }
+  let rawLastFrame=0;
+  async function readRaw() {
+    if (!rawId || !rawVisible()) return;
+    const id=rawId, generation=rawGeneration;
+    const response=await fetch("/api/vision/cameras/frame/"+id,{headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(4000)});
+    if (id!==rawId || generation!==rawGeneration || !rawVisible()) return;
+    if (response.ok) {
+      const next=URL.createObjectURL(await response.blob());
+      if (id!==rawId || generation!==rawGeneration || !rawVisible()) {URL.revokeObjectURL(next);return;}
+      $("camera-frame").src=next; $("camera-frame").hidden=false; $("camera-placeholder").hidden=true;
+      if(rawUrl) URL.revokeObjectURL(rawUrl);
+      rawUrl=next;rawFrameSeen=true;rawLastFrame=Date.now();
+      $("camera-status").textContent="リアルタイム映像 ｜ カメラ "+$("camera").value+" ｜ "+$("camera-backend").value.toUpperCase();
+    } else if (rawFrameSeen || Date.now()-rawLastFrame>3000) {
+      clearRawImage();
+      const result=await api("cameras/status");
+      if(id!==rawId) return;
+      $("camera-status").textContent=result.error||"新しい映像を待機中…";
+      if(result.preview?.id!==id) rawId="";
+    }
+    cameraSync();
+  }
+  async function cameraTick() {
+    try {
+      if (!rawVisible()) {
+        cameraVisit=false;
+        if (rawId) void releaseRaw();
+      } else if (!cameraVisit) {
+        cameraVisit=true;
+        if(!running && !busy && !driveBusy && !cameraBusy && !cameraScanning) await doCameraScan();
+      }
+      if (cameraScanning && cameraReady && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") {
+        const result=await api("cameras/status");
+        cameraRows=result.candidates;
+        drawCameraRows();
+        cameraScanning=result.scanning;
+        $("camera-status").textContent=cameraScanning ? "検索中… "+cameraRows.length+"台検出" :
+          cameraRows.length ? cameraRows.length+"台検出しました。映像を確認するカメラを選択してください。" : result.error;
+        sync();
+      }
+      if(rawId && rawVisible()) await readRaw();
+    } catch(e) {
+      if(rawId && Date.now()-rawLastFrame>3000) {clearRawImage();$("camera-status").textContent="カメラとの通信エラー："+e.message;}
+      else if(cameraScanning) $("camera-status").textContent="検索結果を取得中…";
+    } finally { setTimeout(cameraTick,rawId?160:cameraScanning?700:350); }
+  }
+  async function initCameras() {
+    const result=await api("cameras/status");
+    cameraBackends=result.backends; cameraDefault=result.defaultBackend;
+    for(const opt of $("camera-backend").options) opt.disabled=opt.hidden=!cameraBackends.includes(opt.value);
+    cameraProfile="";
+    initializeCameraProfile(profiles[$("profile").value]);
+    cameraReady=true;cameraScanning=result.scanning;
+    sync();cameraTick();
+  }
+  $("camera-scan").addEventListener("click",doCameraScan);
+  $("camera-show").addEventListener("click",showRaw);
+  $("camera-stop").addEventListener("click",async()=>{await releaseRaw();$("camera-status").textContent="プレビューを停止しました。";sync();});
+  $("camera-select").addEventListener("change",()=>{
+    if(!$("camera-select").value)return;
+    $("camera").value=$("camera-select").value;
+    showRaw();
+  });
+  $("camera").addEventListener("input",()=>{void releaseRaw();$("camera-select").value="";cameraSync();});
+  $("camera-backend").addEventListener("change",()=>{void releaseRaw();cameraRows=[];drawCameraRows();$("camera-status").textContent="接続方式を変更しました。再検索してください。";cameraSync();});
+  $("profile").addEventListener("change",()=>{void releaseRaw();cameraVisit=false;cameraProfile="";initializeCameraProfile(profiles[$("profile").value]);});
+  document.addEventListener("visibilitychange",()=>{if(document.hidden)void releaseRaw();});
+  document.addEventListener("parking:admin-auth",()=>{if(!state.remoteAccessToken)void releaseRaw();});
+  function verifySelectedCamera() {
+    if (["home_video","nikko_video"].includes($("profile").value)) return;
+    const p=profiles[$("profile").value];
+    if (!p?.registered || p.camera!==Number($("camera").value) || (p.backend||"auto")!==$("camera-backend").value)
+      throw Error("選択したカメラと接続方式を先に登録してください");
   }
 
   // Drive actions reuse the loopback session and the existing Supabase admin token.
@@ -256,7 +432,7 @@
 
   $("register").addEventListener("click", () => {
     if (!confirm("選択施設の区画IDを設定に登録します。入力変更時は再校正が必要です。続行しますか？")) return;
-    act("register", () => ({...context(true),camera:Number($("camera").value),external:$("external").checked}));
+    act("register", () => ({...context(true),camera:Number($("camera").value),backend:$("camera-backend").value,external:$("external").checked && rawFrameSeen}));
   });
   function gateValue() {
     if (!$("gate-enabled").checked) return {enabled:false};
@@ -300,13 +476,13 @@
     if (!profile?.registered) throw new Error("先に区画と入力を登録してください");
     return {...context(),camera:profile.camera,external:true,gate:gateValue(),operations:ops};
   }));
-  $("calibrate").addEventListener("click", () => act("start", () => ({...context(true),mode:"calibrate",media:validatedMedia()})));
+  $("calibrate").addEventListener("click", () => act("start", () => {verifySelectedCamera();return {...context(true),mode:"calibrate",media:validatedMedia()};}));
   $("start").addEventListener("click", () => {
     const recording = isRecording($("profile").value);
     if (recording !== ($("mode").value !== "live")) { $("job").textContent = "入力設定と判定モードを確認してください。"; return; }
     if ($("publish").checked && !confirm("選択した施設へ判定データを送信します。録画は実際の空きではありません。開始しますか？")) return;
     if ($("record-people").checked && !confirm("出入口ラインと内側方向は実映像で確認済みですか？営業中の通過を日別統計に保存します。")) return;
-    act("start", () => ({...context(),mode:$("mode").value,media:validatedMedia(),publish:$("publish").checked,recordPeople:$("record-people").checked,loop:$("loop").checked}));
+    act("start", () => {verifySelectedCamera();return {...context(),mode:$("mode").value,media:validatedMedia(),publish:$("publish").checked,recordPeople:$("record-people").checked,loop:$("loop").checked};});
   });
   $("stop").addEventListener("click", () => act("stop", () => ({})));
   $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
@@ -314,7 +490,7 @@
   $("publish").addEventListener("change", sync);
   $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));
   async function poll() {
-    try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
+    try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); if(!cameraReady) await initCameras(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
     catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }
     finally { setTimeout(poll, 2000); }
   }
