@@ -89,7 +89,7 @@
     }
     for (const node of document.querySelectorAll("[data-vision-recording-only]")) node.hidden = !recording;
     for (const node of document.querySelectorAll("[data-vision-live-only]")) node.hidden = recording;
-    if (!recording) $("drive-recordings-panel").open = false;
+    $("drive-recordings-panel").open = recording;
     if (!local?.activeProfile()) {
       if (wasRecording !== recording) profile.dispatchEvent(new Event("change"));
       mode.dispatchEvent(new Event("change"));

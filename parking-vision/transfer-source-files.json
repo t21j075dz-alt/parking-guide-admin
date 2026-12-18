@@ -161,6 +161,7 @@
   "parking-vision/transfer-source-files.json",
   "parking-vision/.gitignore",
   "parking-vision/drive_recordings.py",
+  "parking-vision/drive_video_playback.py",
   "parking-vision/requirements-drive.txt",
   "parking-vision/Google Drive連携を準備.cmd",
   "GOOGLE-DRIVE-RECORDINGS.md",

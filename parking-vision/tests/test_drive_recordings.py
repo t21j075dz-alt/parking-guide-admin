@@ -2,7 +2,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import drive_recordings as d
 
 class DriveRecordingTests(unittest.TestCase):
@@ -28,6 +28,32 @@ class DriveRecordingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 d.prop("sha256",value if value != None and value != 42 else "'")
         self.assertEqual(d.prop("camera","camera-1"),"appProperties has { key='camera' and value='camera-1' }")
+
+    def test_storage_folder_existing_reused_and_new_created(self):
+        owner="bc8ec4f9-d530-4215-a74c-e08ba24f207c"
+        service=Mock()
+        files=service.files.return_value
+        files.get.return_value.execute.return_value={
+            "id":"folder_1","name":"Parking Research - 録画データ",
+            "mimeType":"application/vnd.google-apps.folder","appProperties":{"parkingOwner":owner},
+            "shared":False,"permissions":[{"type":"user","role":"owner"}]}
+        files.list.return_value.execute.return_value={"files":[{"id":"folder_1"}]}
+        info=d.storage_info(service,owner)
+        self.assertEqual(info["url"],"https://drive.google.com/drive/folders/folder_1")
+        files.create.assert_not_called()
+        files.list.return_value.execute.return_value={"files":[]}
+        files.create.return_value.execute.return_value={"id":"folder_1"}
+        self.assertEqual(d.storage_info(service,owner)["id"],"folder_1")
+        self.assertEqual(files.create.call_args.kwargs["body"]["appProperties"],{"parkingOwner":owner})
+        files.get.return_value.execute.return_value["permissions"]=[{"type":"anyone","role":"reader"}]
+        with self.assertRaises(ValueError):
+            d.storage_info(service,owner)
+
+    def test_direct_view_link_rejects_untrusted_ids(self):
+        self.assertEqual(d.drive_link("file_12-3"),"https://drive.google.com/file/d/file_12-3/view")
+        for bad in ("a/b","https://example.com","../x","",None):
+            with self.assertRaises(ValueError):
+                d.drive_link(bad)
 
     def test_token_file_replaced_and_owner_path(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(d,"BASE",Path(folder)):

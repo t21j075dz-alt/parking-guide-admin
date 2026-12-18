@@ -780,3 +780,14 @@ body[data-admin-mode="experiment"] .topbar :is(#undo-button,#redo-button,#save-b
 .vision-raw-frame { display:grid; place-items:center; width:100%; min-height:9rem; background:#141b25; color:#e2e8f0; border-radius:8px; overflow:hidden; }
 .vision-raw-frame img { display:block; width:100%; height:auto; max-height:65vh; object-fit:contain; }
 .vision-raw-frame span { padding:1rem; text-align:center; }
+
+/* Google Drive recording area: no separate popup is needed to review video. */
+.drive-folder-box { display:grid; gap:.4rem; padding:.75rem; border:1px solid var(--line,#cbd5e1); border-radius:8px; margin:.5rem 0; }
+.drive-folder-box[hidden],.drive-player-box[hidden],#drive-view-link[hidden],#drive-folder-link[hidden],#drive-folder-warning[hidden] { display:none !important; }
+.drive-folder-box a,#drive-view-link { font-weight:600; text-decoration:underline; overflow-wrap:anywhere; }
+.drive-recording-actions { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem; }
+.drive-player-box { display:grid; gap:.5rem; margin:.6rem 0; min-width:0; }
+.drive-player-heading { display:flex; align-items:center; gap:.5rem; justify-content:space-between; flex-wrap:wrap; }
+.drive-player-heading strong { overflow-wrap:anywhere; min-width:0; }
+.drive-player-box video { display:block; width:100%; height:auto; max-height:65vh; background:#141b25; border-radius:8px; }
+.drive-player-box p { margin:.2rem 0; }

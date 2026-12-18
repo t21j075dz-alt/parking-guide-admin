@@ -21,6 +21,7 @@ import webbrowser
 from admin_vision_contract import PROFILES, PROJECT_URL, map_facility, validate_ids, validate_layout, validate_profile
 from pedestrian_flow import gate_settings, daily_history
 from admin_camera_preview import CameraManager, validate_camera
+from drive_video_playback import Playback, PREFIX as VIDEO_PREFIX, send_video
 
 VISION = Path(__file__).resolve().parent
 ROOT = VISION.parent
@@ -61,6 +62,7 @@ LOCK = threading.RLock()
 LOG = deque(maxlen=100)
 WORK = Path(tempfile.mkdtemp(prefix="parking-admin-"))
 CAMERAS = CameraManager(WORK)
+PLAYBACK = Playback()
 JOB = {"process": None, "mode": "", "profile": "", "exit": None, "directory": None}
 
 def read_config(profile):
@@ -201,6 +203,7 @@ def launch(data):
     if CAMERAS.status()["scanning"]:
         raise ValueError("カメラ検索が完了するまでお待ちください")
     CAMERAS.stop()
+    PLAYBACK.clear()
     directory = Path(tempfile.mkdtemp(dir=WORK))
     try:
         command, auth = build_command(data, directory)
@@ -247,8 +250,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.end_headers()
         self.wfile.write(body)
-    def json(self, data, status=200):
-        self.send_bytes(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+    def json(self, data, status=200, cookie=None):
+        if cookie is None:
+            return self.send_bytes(status, json.dumps(data, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        body = json.dumps(data, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type","application/json; charset=utf-8")
+        self.send_header("Content-Length",str(len(body)))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Cross-Origin-Resource-Policy","same-origin")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Set-Cookie",cookie)
+        self.end_headers()
+        self.wfile.write(body)
     def host_ok(self):
         return self.headers.get("Host") == f"{HOST}:{PORT}" and self.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
     def access_token(self):
@@ -257,10 +271,29 @@ class Handler(BaseHTTPRequestHandler):
     def authorized(self):
         return (self.host_ok() and secrets.compare_digest(self.headers.get("X-Parking-Admin", ""), TOKEN)
                 and verify_operator(self.access_token()))
+    def media(self, path, head_only=False):
+        if not self.host_ok() or self.headers.get("Sec-Fetch-Site","same-origin") != "same-origin":
+            return self.send_error(403)
+        ticket=path[len(VIDEO_PREFIX):]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}",ticket):
+            return self.send_error(404)
+        p=PLAYBACK.get(ticket,self.headers.get("Cookie",""),verify_operator)
+        if not p:
+            return self.send_error(403)
+        return send_video(self,p,head_only,PLAYBACK.active)
+
+    def do_HEAD(self):
+        path=urlsplit(self.path).path
+        if path.startswith(VIDEO_PREFIX):
+            return self.media(path,True)
+        return self.send_error(404)
+
     def do_GET(self):
         if not self.host_ok():
             return self.json({"error":"ローカル接続のみ"}, 403)
         path = urlsplit(self.path).path
+        if path.startswith(VIDEO_PREFIX):
+            return self.media(path)
         if path == "/api/vision/session":
             return self.json({"token": TOKEN})
         if path.startswith("/api/"):
@@ -354,7 +387,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not key:
                     raise ValueError("クラウド接続設定が見つかりません")
                 try:
-                    return self.json(handle(action.rsplit("/", 1)[-1], data, PROJECT_URL, key.group(1), self.access_token(), running))
+                    operation=action.rsplit("/",1)[-1]
+                    if operation=="playback-close":
+                        ticket=data.get("id")
+                        if not isinstance(ticket,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",ticket):
+                            raise ValueError("再生IDが不正です")
+                        PLAYBACK.clear(ticket)
+                        return self.json({"ok":True})
+                    if operation in ("disconnect","clear-cache","delete","playback"):
+                        PLAYBACK.clear()
+                    result=handle(operation, data, PROJECT_URL, key.group(1), self.access_token(), running)
+                    if operation=="playback":
+                        info,cookie=PLAYBACK.grant(result["path"],self.access_token())
+                        return self.json(info,cookie=cookie)
+                    return self.json(result)
                 except ValueError as exc:
                     return self.json({"error":str(exc)},400)
                 except Exception:
@@ -384,6 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("プレビューIDが不正です")
                     CAMERAS.stop(preview_id)
                 elif action == "/api/vision/stop":
+                    PLAYBACK.clear()
                     if running() and JOB["mode"] in ("live", "video"):
                         (JOB["directory"]/"stop").touch()
                     elif running():
@@ -423,6 +470,7 @@ def main():
         finally:
             with LOCK:
                 CAMERAS.close()
+                PLAYBACK.clear()
                 if running() and JOB["mode"] in ("live", "video"):
                     (JOB["directory"]/"stop").touch()
             if JOB["process"] is not None:

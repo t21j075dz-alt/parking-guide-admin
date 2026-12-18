@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261218-camera-live"></script>
+<script defer src="./admin-vision-control.js?v=20261218-drive-player"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -40,8 +40,8 @@
 <script defer src="./admin-camera-shortcuts.js?v=20261211-coverage-1"></script>
 <link rel="stylesheet" href="./workspace-refinement.css?v=20261111">
 <script defer src="./workspace-refinement.js?v=20261211-snap-2"></script>
-<link rel="stylesheet" href="./admin-modes.css?v=20261218-camera-live">
-<script defer src="./admin-modes.js?v=20261211-recording-tab-1"></script>
+<link rel="stylesheet" href="./admin-modes.css?v=20261218-drive-player">
+<script defer src="./admin-modes.js?v=20261218-drive-player"></script>
 <script defer src="./camera-ranges.js?v=20261211-snap-2"></script>
 </head>
 <body data-admin-locked="true">
@@ -149,8 +149,13 @@
 <details id="drive-recordings-panel" data-vision-recording-only>
 <summary>録画データ（Google Drive）</summary>
 <p class="muted" id="drive-connection" role="status">初回はGoogleアカウントを連携してください。</p>
+<div id="drive-folder-box" class="drive-folder-box" hidden>
+  <strong id="drive-folder-name"></strong>
+  <a id="drive-folder-link" target="_blank" rel="noopener noreferrer" hidden>Google Driveの保存先を開く</a>
+  <p id="drive-folder-warning" class="muted" hidden>保存先の共有設定を確認してください。</p>
+</div>
 <details><summary>接続設定・使い方</summary>
-<p class="muted">同じ管理者ID・Googleアカウント・OAuthクライアントを各PCで使用します。認証JSONは研究PC内でのみ読み込みます。元映像は一般公開しません。</p>
+<p class="muted">同じ管理者ID・Googleアカウント・OAuthクライアントを各PCで使用します。認証すると録画専用フォルダを自動で用意します。認証JSONは研究PC内でのみ読み込み、元映像を一般公開しません。</p>
 <label>OAuth認証JSON<input id="drive-credentials" type="file" accept=".json,application/json"/></label>
 <div class="tool-list"><button type="button" id="drive-connect">Google Driveに接続</button><button type="button" id="drive-disconnect">このPCの接続を解除</button></div>
 <p class="muted">撮影許可・保管条件を確認した動画のみ登録してください。キャッシュは他のPCにはコピーされません。</p>
@@ -158,10 +163,21 @@
 <label>登録する録画（上のファイルパスを使用）</label>
 <button type="button" id="drive-pick">PC内の動画を選択</button>
 <label>撮影日時（任意）<input type="datetime-local" id="drive-captured"/></label>
-<button type="button" id="drive-upload">クラウドに登録</button>
+<button type="button" id="drive-upload">Google Driveの録画保存先に登録</button>
 <label>登録済み録画<select id="drive-list"><option value="">未読み込み</option></select></label>
 <p class="muted" id="drive-meta"></p>
-<div class="tool-list"><button type="button" id="drive-refresh">一覧を更新</button><button type="button" id="drive-download">選択した録画を判定に使用</button><button type="button" id="drive-delete">選択した録画を削除</button></div>
+<div class="drive-recording-actions">
+  <button type="button" id="drive-play" disabled>管理者アプリで再生</button>
+  <a id="drive-view-link" target="_blank" rel="noopener noreferrer" hidden>Google Driveで動画を開く</a>
+  <button type="button" id="drive-download">選択した録画をYOLO判定に使用</button>
+</div>
+<section id="drive-player-box" class="drive-player-box" hidden>
+  <div class="drive-player-heading"><strong id="drive-player-name"></strong><button type="button" id="drive-player-close">再生を閉じる</button></div>
+  <video id="drive-player" controls playsinline preload="metadata" aria-label="選択した録画の映像"></video>
+  <p id="drive-player-message" class="muted" role="status">再生・シークが可能です。動画は研究PC内に取得して再生します。</p>
+</section>
+<div class="tool-list"><button type="button" id="drive-refresh">一覧を更新</button><button type="button" id="drive-delete">選択した録画を削除</button></div>
+<p class="muted">録画一覧にはこの管理アプリから登録した動画が表示されます。Driveに直接追加したファイルは一覧へ自動登録されないため、登録ボタンをご利用ください。</p>
 <button type="button" id="drive-clear-cache">このPCのキャッシュを削除</button>
 <progress id="drive-progress" max="100" hidden></progress>
 <p class="muted" role="status" aria-live="polite" id="drive-message">録画用の入力設定を選択してから操作してください。</p>

@@ -147,6 +147,28 @@ def folder(service, owner):
         "mimeType":"application/vnd.google-apps.folder", "appProperties":{"parkingOwner":owner}},
         fields="id").execute(num_retries=2)["id"]
 
+def drive_link(file_id, is_folder=False):
+    if not isinstance(file_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}",file_id):
+        raise ValueError("Google Driveの識別子が不正です")
+    return ("https://drive.google.com/drive/folders/" if is_folder else
+            "https://drive.google.com/file/d/") + file_id + ("" if is_folder else "/view")
+
+def storage_info(service, owner):
+    folder_id = folder(service, owner)
+    meta = service.files().get(fileId=folder_id,
+        fields="id,name,mimeType,trashed,appProperties,shared,permissions(type,role)").execute(num_retries=2)
+    if (meta.get("trashed") or meta.get("mimeType")!="application/vnd.google-apps.folder"
+            or meta.get("appProperties",{}).get("parkingOwner")!=owner):
+        raise ValueError("録画保存フォルダを確認できません")
+    # Never change the sharing settings of an existing folder. Refuse a folder
+    # exposed to anyone/a domain rather than putting research video into it.
+    if any(permission.get("type") in ("anyone","domain") for permission in meta.get("permissions",[])):
+        raise ValueError("録画保存フォルダが一般・組織公開されています。Driveで共有設定を確認してください")
+    if meta.get("shared") and not meta.get("permissions"):
+        raise ValueError("録画保存フォルダの共有範囲を確認できません")
+    return {"id":folder_id,"name":meta.get("name") or "Parking Research - 録画データ",
+            "url":drive_link(folder_id,True),"shared":bool(meta.get("shared"))}
+
 def video_path(raw):
     p = Path(str(raw).strip().strip('"'))
     if not p.is_absolute() or p.suffix.lower() not in EXT or not p.is_file() or p.stat().st_size <= 0:
@@ -191,7 +213,10 @@ def upload(service, cat, account, data):
     if matches:
         file_id = matches[0]["id"]  # recover after catalog-write failure
     else:
-        parent = folder(service, cat.owner)
+        storage = storage_info(service, cat.owner)
+        if storage["shared"]:
+            raise ValueError("録画保存フォルダが共有されています。共有設定を確認してから登録してください")
+        parent = storage["id"]
         media = MediaFileUpload(str(path), chunksize=CHUNK, resumable=True)
         req = service.files().create(body={"name":path.name,"parents":[parent],"appProperties":props}, media_body=media, fields="id,size,md5Checksum")
         result = None
@@ -286,14 +311,15 @@ def handle(action, data, project, key, token, running):
         service, about = connect(directory, data.get("credentials") if action == "connect" else None)
         account = about["user"]["permissionId"]
         if action in ("status","connect"):
-            return {"connected":True,"email":about["user"].get("emailAddress",""),"quota":about.get("storageQuota",{})}
+            return {"connected":True,"email":about["user"].get("emailAddress",""),"quota":about.get("storageQuota",{}),
+                    "folder":storage_info(service,cat.owner)}
         if action == "list":
-            return {"rows":cat.rows(google_account=account)}
+            return {"rows":[dict(row,view_url=drive_link(row["drive_file_id"])) for row in cat.rows(google_account=account)]}
         if running():
             raise ValueError("判定・校正を停止してから操作してください")
         if action == "upload":
             return {"row":upload(service,cat,account,data)}
-        if action == "download":
+        if action in ("download","playback"):
             row = get_row(cat,account,data.get("id"))
             ctx = valid_context(data)
             if any(row[k] != v for k,v in ctx.items()):
