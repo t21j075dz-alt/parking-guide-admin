@@ -9,7 +9,33 @@
     return;
   }
   let token = "", previewUrl = "", busy = false, running = false, approvalId = null, profiles = {};
-  let activeProfile = null;
+  let activeProfile = null, fastPreview = false, previewGeneration = 0;
+  function clearPreview() {
+    previewGeneration++;
+    $("preview").hidden = true;
+    $("preview").removeAttribute("src");
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = "";
+  }
+  async function fetchPreview(generation) {
+    const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(5000)});
+    if (!r.ok) return false;
+    const blob = await r.blob();
+    if (generation !== previewGeneration || document.body.dataset.adminLocked === "true" || !state.remoteAccessToken) return false;
+    const next = URL.createObjectURL(blob);
+    $("preview").src = next; $("preview").hidden = false;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = next;
+    return true;
+  }
+  async function previewPoll() {
+    try {
+      if (fastPreview && !busy && !document.hidden && state.remoteAccessToken &&
+          document.body.dataset.adminLocked !== "true" && activeProfile === $("profile").value)
+        await fetchPreview(previewGeneration);
+    } catch (_) { /* Status polling remains independent of transient image errors. */ }
+    finally { setTimeout(previewPoll, 125); }
+  }
   let zoneChoiceKey="";
   let lastMode = "";
   let lastShownFailure = "";
@@ -116,21 +142,16 @@
     if (nextApproval?.id !== approvalId) approvalId = null;
     $("approve").hidden = !nextApproval;
     $("approval-message").textContent = nextApproval?.description || "";
-    if (status.preview && (!running || status.profile === $("profile").value)) {
-      const r = await fetch("/api/vision/preview", {headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(await refreshAdminAccess()||"")},cache:"no-store",signal:AbortSignal.timeout(5000)});
-      if (r.ok) {
-        const next = URL.createObjectURL(await r.blob());
-        $("preview").src = next; $("preview").hidden = false;
-        if (previewUrl) URL.revokeObjectURL(previewUrl);
-        previewUrl = next;
+    const eligible = status.preview && status.profile === $("profile").value;
+    const nextFast = eligible && running && ["live","video"].includes(status.mode) && !nextApproval;
+    if (nextFast !== fastPreview) previewGeneration++;
+    fastPreview = nextFast;
+    if (eligible) {
+      if (!fastPreview && await fetchPreview(previewGeneration))
         approvalId = nextApproval?.id || null;
-      }
     } else {
       approvalId = null;
-      $("preview").hidden = true;
-      $("preview").removeAttribute("src");
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = "";
+      clearPreview();
     }
     sync();
   }
@@ -726,7 +747,7 @@
   $("stop").addEventListener("click", () => act("stop", () => ({})));
   $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
   $("mode").addEventListener("change", sync);
-  $("profile").addEventListener("change", () => refresh().catch(e => $("job").textContent=e.message));
+  $("profile").addEventListener("change", () => { fastPreview=false; clearPreview(); refresh().catch(e => $("job").textContent=e.message); });
   async function poll() {
     try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); if(!cameraReady) await initCameras(); void window.ParkingDriveReady?.(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
     catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }
@@ -740,6 +761,7 @@
       drive("controls").hidden=false;
       drive("connection").textContent="Google Driveの接続状態を確認してください。";
       window.ParkingLocalVision={async download(){const access=await refreshAdminAccess(); const r=await fetch("/api/vision/bundle",{headers:{"X-Parking-Admin":token,Authorization:"Bearer "+(access||"")},cache:"no-store"});if(!r.ok){const d=await r.json().catch(()=>({}));throw Error(d.error||"ZIP作成失敗");}return r.blob();},async stop(){await closeDrivePlayback();return api("stop",{});}};
+      void previewPoll();
       await poll();
     } catch (e) { $("connection").textContent = "接続できません：" + e.message;drive("connection").textContent="研究PCに接続できません："+e.message; }
   })();

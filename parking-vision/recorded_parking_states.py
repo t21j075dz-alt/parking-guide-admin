@@ -198,8 +198,8 @@ class RecordedParkingStateMachine:
     """Video-only state machine. Output statuses fit existing guide API."""
 
     def __init__(self, space_uids, geometry_mode="legacy", initially_confirmed_empty_uids=None):
-        if geometry_mode not in ("legacy", "fusion"):
-            raise ValueError("geometry_mode must be legacy or fusion")
+        if geometry_mode not in ("legacy", "fusion", "sensor"):
+            raise ValueError("geometry_mode must be legacy, fusion or sensor")
         self.geometry_mode = geometry_mode
         if geometry_mode == "fusion":
             from parking_geometry_fusion import ParkingGeometryFusion
@@ -230,9 +230,11 @@ class RecordedParkingStateMachine:
         for detection in detections:
             if detection.get("monitored") is False:
                 continue
-            uid, touched, anchor = bottom_footprint_candidate(
-                detection, zones, inside
-            )
+            if self.geometry_mode == "sensor":
+                from vehicle_zone import sensor_candidate
+                uid, touched, anchor = sensor_candidate(detection, zones, inside)
+            else:
+                uid, touched, anchor = bottom_footprint_candidate(detection, zones, inside)
             if anchor is None:
                 continue
             tid = detection.get("track_id")
@@ -260,6 +262,8 @@ class RecordedParkingStateMachine:
                                 "touched": touched,
                                 "confidence": detection["confidence"]}
             if uid is not None:
+                if self.geometry_mode == "sensor":
+                    ambiguous.update(touched - {uid})
                 old = observations.get(uid)
                 if old is None or old["confidence"] < detection["confidence"]:
                     observations[uid] = {**tracked_all[tid], "tid": tid}

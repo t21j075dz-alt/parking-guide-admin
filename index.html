@@ -21,7 +21,7 @@
 <script defer="" src="./admin.js?v=20261211-snap-2"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261211-snap-2"></script>
-<script defer src="./admin-vision-control.js?v=20261218-small-stall"></script>
+<script defer src="./admin-vision-control.js?v=20261218-sensor-preview"></script>
 <link href="./editor-workbench.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261014-interaction"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -33,7 +33,7 @@
 <script defer src="./tenant-editor.js?v=20261112-code-cleanup-1"></script>
 <script defer src="./camera-view.js?v=20261112-code-cleanup-1"></script>
 <script defer src="./camera-map-alignment-core.js?v=20261218-small-stall"></script>
-<script defer src="./camera-map-alignment.js?v=20261218-small-stall"></script>
+<script defer src="./camera-map-alignment.js?v=20261218-sensor-preview"></script>
 <link href="./camera-map-alignment.css?v=20261211-snap-2" rel="stylesheet"/>
 <script defer src="./admin-workspace-v2.js?v=20261211-snap-2"></script>
 <link href="./admin-camera-shortcuts.css?v=20261211-coverage-1" rel="stylesheet"/>
@@ -172,6 +172,7 @@
 <p id="vision-action-error" role="alert" style="color:var(--danger, #b91c1c)"></p>
 <p id="vision-approval-message" role="status"></p>
 <button type="button" id="vision-approve" hidden>映像と区画の一致を確認・続行</button>
+<p class="muted">枠内の小さな四角は仮想センサーです。従来方式の設定では表示されません。映像更新速度はPCの推論速度に依存します。</p>
 <img id="vision-preview" alt="ローカル判定プレビュー" hidden style="width:100%;height:auto">
 <details><summary>処理ログ</summary><pre id="vision-log" style="white-space:pre-wrap;max-height:16rem;overflow:auto"></pre></details>
 </div></details>
@@ -634,7 +635,7 @@
         <img id="alignment-image" hidden alt="位置合わせ対象のカメラ写真"/>
         <svg id="alignment-camera-overlay" aria-label="映像上の対応点を選ぶ場所" role="img" viewBox="0 0 1 1" preserveAspectRatio="none"></svg>
       </div>
-      <p class="alignment-pane-help">写真では、左側で選んだ番号と同じ白線の角などをクリックしてください。</p>
+      <p class="alignment-pane-help">写真では、左側で選んだ番号と同じ白線の角などをクリックしてください。区画内の白い破線は新方式の仮想センサー範囲です。</p>
     </section>
   </div>
   <section class="alignment-photo-editor" id="alignment-photo-editor">

@@ -8,6 +8,7 @@
   "obstacle_model": "",
   "confidence": 0.35,
   "park_seconds": 5,
+  "parking_geometry": "sensor",
   "space_uids": [
     "space_001",
     "space_002",

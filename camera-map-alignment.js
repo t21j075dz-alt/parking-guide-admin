@@ -340,6 +340,13 @@
         "data-zone-uid":uid
       });
       overlay.append(shape);
+      const cx=shown.reduce((sum,p)=>sum+p[0],0)/shown.length;
+      const cy=shown.reduce((sum,p)=>sum+p[1],0)/shown.length;
+      overlay.append(svg("polygon",{
+        points:shown.map(([x,y])=>[cx+(x-cx)*.4,cy+(y-cy)*.4].join(",")).join(" "),
+        fill:"none",stroke:"#fff","stroke-width":.0025,"stroke-dasharray":".006 .004",
+        "pointer-events":"none","aria-hidden":"true"
+      }));
       photoLabels.push(labels.create(overlay,shape,slots.get(uid)||{uid},shown,selected));
       if(selected)shown.forEach((corner,index)=>{
         overlay.append(svg("circle",{cx:corner[0],cy:corner[1],r:.013,

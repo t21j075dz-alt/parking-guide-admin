@@ -35,7 +35,7 @@ from segmentation_quality import resolve_segmentation_settings, infer_segments
 from person_stability import PersonIdStabilizer
 from traffic_safety import CrowdSafetyMonitor
 from person_diagnostics import PersonDiagnosticRecorder
-from vehicle_zone import annotate_vehicle_zones, is_monitored_vehicle
+from vehicle_zone import annotate_vehicle_zones, is_monitored_vehicle, sensor_polygon
 from night_vision import inference_frame, is_low_light
 from night_vehicle_evidence import NightVehicleEvidenceGate
 from parking_diagnostics import ParkingDiagnosticRecorder
@@ -130,6 +130,8 @@ def load_config(path: str) -> dict:
         print(f"【小区画】{len(small)}区画を登録済みとして扱います（小ささだけでは除外しません）")
     for warning in audit_zones(zones):
         print(f"【区画の位置に注意】{warning}")
+    if content.get("parking_geometry", "sensor") not in ("sensor", "legacy"):
+        raise ValueError("parking_geometry は sensor / legacy のいずれかです")
     if content.get("small_object_mode", "auto") not in ("auto", "off"):
         raise ValueError("small_object_mode は auto / off のいずれかです")
     for name in ("entry_zone", "exit_zone", "safety_monitor_zone"):
@@ -361,7 +363,7 @@ class VehicleTracker:
             detected["confirmed_parked_space"] = (
                 entry.space_uid if entry.phase == "parked"
                 and (uid in (None, entry.space_uid))
-                and detected.get("zone_basis") != "conflict"
+                and detected.get("zone_basis") not in ("conflict", "ambiguous-sensor", "no-sensor-contact")
                 and (entry.stationary or uid == entry.space_uid)
                 else None)
             if is_new or entry.phase != previous:
@@ -701,7 +703,7 @@ def infer_frame(vehicle_model, obstacle_model, frame, confidence: float,
 
 def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
             segmentation_preview=False, segmentation_tracking=False, space_labels=None,
-            detection_area=None):
+            detection_area=None, sensor_mode=False):
     """YOLOの認識結果を、研究発表で見返せる映像に描画する。
 
     検出の囲み・クラス名・信頼度・追跡ID・駐車状態を必ず区別する。
@@ -739,6 +741,10 @@ def overlay(frame, zones, statuses, vehicle_detections, obstacles, phases=None,
         state, color = labels.get(statuses.get(uid, "unknown"), labels["unknown"])
         for first, second in zip(points, points[1:] + points[:1]):
             cv2.line(view, first, second, color, 2 if dense else 3, cv2.LINE_AA)
+        if sensor_mode:
+            sensor = [(int(x * width), int(y * height)) for x,y in sensor_polygon(polygon)]
+            for a,b in zip(sensor, sensor[1:] + sensor[:1]):
+                cv2.line(view, a, b, color, 2, cv2.LINE_AA)
         number = short_label(uid, space_labels)
         options = [number] if dense else [f"{number}: {state}", number]
         label = fitted_label(cv2, points, options, occupied_labels, width, height)
@@ -884,7 +890,8 @@ def main():
             try: return time.time() - (control/"heartbeat").stat().st_mtime > 180
             except OSError: return True
         return False
-    last_preview = 0.0
+    last_preview = 0.
+    last_gate_preview = 0.0
     last_detail_plan = None
     last_readback = -1e9
     last_public_check = -1e9
@@ -1039,8 +1046,10 @@ def main():
     confirmed_empty = ([] if video_mode else
                        config.get("initially_confirmed_empty_uids", []))
     from recorded_parking_states import RecordedParkingStateMachine
-    geometry_mode = ("fusion" if args.segmentation_tracking
-                     and not args.legacy_zone_geometry else "legacy")
+    geometry_mode = (("legacy" if args.legacy_zone_geometry else "fusion")
+                     if args.segmentation_tracking else config.get("parking_geometry", "sensor"))
+    sensor_mode = geometry_mode == "sensor"
+    print(f"【区画位置の判定】{geometry_mode}")
     demo_machine = (RecordedParkingStateMachine(
         zones, geometry_mode=geometry_mode,
         initially_confirmed_empty_uids=(verified_video_empty if nikko_replay else None))
@@ -1129,7 +1138,7 @@ def main():
             elif control is not None:
                 from admin_vision_contract import approve_preview
                 if not approve_preview(control, draw_demo_watermark(overlay(first_frame, zones,
-                        {uid: "unknown" for uid in zones}, [], [], space_labels=config.get("space_labels"), detection_area=detection_area), cv2, 0), cv2,
+                        {uid: "unknown" for uid in zones}, [], [], space_labels=config.get("space_labels"), detection_area=detection_area, sensor_mode=sensor_mode), cv2, 0), cv2,
                         "録画冒頭の映像と区画が一致している場合のみ承認してください"):
                     return
             elif not verify_overlay_with_operator(first_frame, zones, cv2, space_labels=config.get("space_labels"), detection_area=detection_area):
@@ -1309,7 +1318,7 @@ def main():
             # Map each raw vehicle to the parking area *before* stable ID
             # association. Nighttime reflections and distant parked cars
             # otherwise pollute ID memory and swap with actual incoming cars.
-            annotate_vehicle_zones(vehicles, zones, inside, frame.shape)
+            annotate_vehicle_zones(vehicles, zones, inside, frame.shape, sensor_mode=sensor_mode)
             monitored_raw = []
             ignored = []
             for vehicle in vehicles:
@@ -1358,6 +1367,9 @@ def main():
                                   if d["confidence"] >= float(config.get("confidence", 0.35))]
             parked_ids = {int(track_id) for track_id, entry in tracks.vehicles.items()
                           if entry.phase == "parked"}
+            if sensor_mode:
+                occupancy_vehicles += [dict(d, night_verified=False) for d in monitored_vehicles
+                                       if d["confidence"] < float(config.get("confidence", 0.35))]
             raw = classify_spaces(occupancy_vehicles, blockers, zones,
                                   parked_track_ids=parked_ids)
             departures = [event["space_uid"] for event in events
@@ -1405,7 +1417,7 @@ def main():
                 phases, segmentation_preview=segmentation_model is not None,
                 segmentation_tracking=args.segmentation_tracking,
                 space_labels=config.get("space_labels"),
-                detection_area=detection_area,
+                detection_area=detection_area, sensor_mode=sensor_mode,
             )
             if video_mode:
                 from video_demo_support import draw_demo_phase_labels
@@ -1416,10 +1428,12 @@ def main():
                     annotated, cv2, recording.frame_index / recording.fps
                 )
             visual_recorder.write(annotated, now=time.monotonic())
-            if control is not None and time.monotonic() - last_preview >= 1:
+            if control is not None and time.monotonic() - last_preview >= .125:
                 from admin_vision_contract import write_preview
                 write_preview(control, annotated, cv2)
-                write_preview(control, frame, cv2, "gate-preview.jpg")
+                if time.monotonic() - last_gate_preview >= 1:
+                    write_preview(control, frame, cv2, "gate-preview.jpg")
+                    last_gate_preview = time.monotonic()
                 last_preview = time.monotonic()
             # Publish phase changes promptly, and refresh freshness every 2 seconds
             # (rate limit to at most one write per second during rapid motion).

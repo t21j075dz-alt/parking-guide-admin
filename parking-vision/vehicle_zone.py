@@ -15,6 +15,49 @@ def _unique_zone(point, zones, inside):
     return matched[0] if len(matched) == 1 else None
 
 
+def sensor_polygon(polygon):
+    """Central 40% of each calibrated stall, in image coordinates."""
+    cx = sum(p[0] for p in polygon) / len(polygon)
+    cy = sum(p[1] for p in polygon) / len(polygon)
+    return [(cx + (x-cx)*.4, cy + (y-cy)*.4) for x,y in polygon]
+
+
+def sensor_candidate(detection, zones, inside):
+    """Approximate virtual sensor coverage by a detected vehicle rectangle.
+
+    A small sensor under a larger car may be fully covered even when the car
+    is not contained within the stall. Ambiguous adjacent stalls stay unknown.
+    """
+    box, size = detection.get("bbox"), detection.get("image_size")
+    if box is None or len(box) != 4 or not size or min(size) <= 0:
+        return None, set(), None
+    w,h = size
+    x1,y1,x2,y2 = map(float, box)
+    if x2 <= x1 or y2 <= y1:
+        return None, set(), None
+    anchor = ((x1+x2)/(2*w), (y1+.96*(y2-y1))/h)
+    covered, touched = [], set()
+    for uid, polygon in zones.items():
+        sensor = sensor_polygon(polygon)
+        xs,ys = zip(*sensor)
+        left,right,top,bottom = min(xs),max(xs),min(ys),max(ys)
+        if x2/w <= left or x1/w >= right or y2/h <= top or y1/h >= bottom:
+            continue
+        samples = [(left+(right-left)*(i+.5)/7, top+(bottom-top)*(j+.5)/7)
+                   for i in range(7) for j in range(7)]
+        points = [(x,y) for x,y in samples if inside((x,y),sensor)]
+        if not points:
+            continue
+        fraction = sum(x1/w <= x <= x2/w and y1/h <= y <= y2/h
+                       for x,y in points) / len(points)
+        if fraction > 0:
+            touched.add(uid)
+        if fraction >= .60:
+            covered.append(uid)
+    winner = covered[0] if len(covered)==1 and min(x2-x1,y2-y1)>=3 else None
+    return winner, touched, anchor
+
+
 def locate_vehicle_zone(detection, zones, inside):
     """All camera modes use the bottom footprint, never wheel circles.
 
@@ -96,11 +139,15 @@ def is_monitored_vehicle(vehicle, zones, inside, entry_zone=None,
             return True
     return False
 
-def annotate_vehicle_zones(vehicles, zones, inside, frame_shape):
+def annotate_vehicle_zones(vehicles, zones, inside, frame_shape, sensor_mode=False):
     height, width = frame_shape[:2]
     for vehicle in vehicles:
         vehicle["image_size"] = (width, height)
-        candidate, touched, basis = locate_vehicle_zone(vehicle, zones, inside)
+        if sensor_mode:
+            candidate, touched, _ = sensor_candidate(vehicle, zones, inside)
+            basis = "sensor-overlap" if candidate else "ambiguous-sensor" if touched else "no-sensor-contact"
+        else:
+            candidate, touched, basis = locate_vehicle_zone(vehicle, zones, inside)
         vehicle["zone_candidate"] = candidate
         vehicle["zone_touched"] = sorted(touched)
         vehicle["zone_basis"] = basis
