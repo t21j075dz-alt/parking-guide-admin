@@ -48,6 +48,7 @@ def main():
     # A single image cannot establish stationary vehicles or verify vacancy.
     result = {uid: ("unknown" if value in ("available", "occupied") else value)
               for uid, value in result.items()}
+    review = None
     visible = vehicles
     if cfg.get("small_object_mode","auto")=="auto":
         from stall_review import StallReview
@@ -60,6 +61,10 @@ def main():
                      cfg.get("detection_area"), still=True,
                      missing=sum(uid not in zones for uid in cfg.get("space_uids", [])))
     write_preview(Path(a.output), preview, cv2)
+    from accuracy_report import AccuracyReport
+    report = AccuracyReport(a.output, a.output, cfg, zones, "静止画")
+    report.observe(0,1,result,None,visible,review)
+    report.close()
     print("画像判定完了（停車・空きの確定なし、クラウド送信なし）")
     print("検出車両候補:", len(visible), "障害物候補:", len(blockers))
     print(" / ".join(uid + "=" + value for uid, value in result.items()))

@@ -24,6 +24,42 @@ def review_windows(zones, width, height):
     return windows
 
 
+def same_body(a, b):
+    """A visible fragment can be inside another box even when IoU is small."""
+    if not a or not b:
+        return False
+    area = min((r-x)*(s-y) for x,y,r,s in (a,b))
+    overlap = max(0,min(a[2],b[2])-max(a[0],b[0])) * max(0,min(a[3],b[3])-max(a[1],b[1]))
+    return area > 0 and overlap >= .65*area
+
+
+def fragment_zone(item, zones, inside):
+    """Test the visible body against calibrated polygons, not an extrapolated tyre."""
+    w,h = item["image_size"]
+    x,y,r,b = item["bbox"]
+    if min(r-x,b-y) < 6 or item.get("night_verified") is False:
+        return None
+    points = [((x+u*(r-x))/w,(y+v*(b-y))/h)
+              for v in (.34,.53,.72,.91) for u in (.1,.3,.5,.7,.9)]
+    ranked = []
+    for uid, poly in zones.items():
+        xs,ys = zip(*poly)
+        if x/w >= max(xs) or r/w <= min(xs) or y/h >= max(ys) or b/h <= min(ys):
+            continue
+        n = sum(inside(p,poly) for p in points)
+        if n:
+            ranked.append((n,uid))
+    ranked.sort(reverse=True)
+    if not ranked or ranked[0][0] < 10 or (len(ranked)>1 and ranked[1][0] >= 4):
+        return None
+    uid = ranked[0][1]
+    poly = zones[uid]
+    area = abs(sum(a*d-b*c for (a,b),(c,d) in zip(poly,list(poly[1:])+[poly[0]])))*w*h/2
+    if area <= 0 or not .045 <= (r-x)*(b-y)/area <= 1.6:
+        return None
+    return uid if any(inside(points[i],poly) for i in (7,12,17)) else None
+
+
 class StallReview:
     def __init__(self, zones, model, area, inside, boxes, minimum=.35):
         self.zones, self.model, self.area = zones, model, area
@@ -48,6 +84,7 @@ class StallReview:
         self.warning = ""
         self.last = None
         self.pending = {}
+        self.partial = set()
         self.confirmed = set()
         self.uncertain = set()
         self.last_hits = set()
@@ -61,7 +98,7 @@ class StallReview:
         # Tiled views can split a bus or an entire truck at both ends. Check
         # the whole masked image independently of tracking and stall locations.
         classes = {"car","vehicle","van","truck","bus"}
-        wide = self.model.predict([masked],imgsz=1280,conf=.23,verbose=False)[0]
+        wide = self.model.predict([masked],imgsz=1280,conf=.20,verbose=False)[0]
         detections = [dict(d,image_size=(w,h)) for d in
                       self.boxes(wide,w,h,classes,(0,0))]
         detections = filter_detections(detections,self.area)
@@ -69,7 +106,7 @@ class StallReview:
         for start in range(0,len(tiles),2):
             batch = tiles[start:start+2]
             crops = [masked[y:b,x:r].copy() for (x,y,r,b),_ in batch]
-            results = self.model.predict(crops,imgsz=832,conf=.23,verbose=False)
+            results = self.model.predict(crops,imgsz=832,conf=.20,verbose=False)
             for result,((x,y,r,b),ids) in zip(results,batch):
                 checked.update(ids)
                 found = self.boxes(result,w,h,{"car","vehicle","van","truck","bus"},(x,y))
@@ -95,7 +132,7 @@ class StallReview:
     def observe(self, detections, now, main, statuses):
         self.checked = set(self.zones)
         self.visible = []
-        # Low-score proposals may be displayed, but never grant occupancy.
+        # Weak proposals require a separate location and persistence check.
         for d in detections:
             if d["confidence"] < self.minimum:
                 self.visible.append(dict(d,zone_candidate=None))
@@ -116,20 +153,55 @@ class StallReview:
                     or v.get("demo_moving") or v.get("departing_space")) for v in main):
                 continue
             hits[uid] = d["bbox"]
+        # Only use fragments where the ordinary sensor has no decisive assignment.
+        requests = {}
+        reserved = {uid for uid,_,_ in matches if uid}
+        for d in self.visible:
+            if d["zone_candidate"] or d["confidence"] < max(.20,self.minimum*.55):
+                continue
+            uid = fragment_zone(d,self.zones,self.inside)
+            if not uid or uid in reserved or statuses[uid] in ("occupied","blocked"):
+                continue
+            if any(same_body(d["bbox"],other.get("bbox")) and other.get("zone_candidate") not in (None,uid)
+                   for other in (*main,*self.visible)):
+                continue
+            if any(same_body(d["bbox"],v.get("bbox")) and (v.get("demo_moving")
+                   or v.get("departing_space") or v.get("night_verified") is False
+                   or v.get("monitored") is False) for v in main):
+                continue
+            requests.setdefault(uid,[]).append(d)
+        partial = set()
+        for uid,items in requests.items():
+            touched.add(uid)
+            if len(items) != 1:
+                continue
+            d = items[0]
+            d.update(zone_candidate=uid,zone_basis="partial-body")
+            hits[uid] = d["bbox"]
+            partial.add(uid)
         self.last_hits = set(hits)
+        old_confirmed = self.confirmed.copy()
         self.confirmed.clear()
         for uid,box in hits.items():
             previous = self.pending.get(uid)
             if not previous or now-previous[1]>2.5 or not self.stable(previous[3],box):
-                self.pending[uid] = (now,now,1,box)
+                self.pending[uid] = (now,now,1,box,uid in partial)
                 continue
-            first,_,count,anchor = previous
-            self.pending[uid] = (first,now,count+1,anchor)
-            if now-first >= 5 and count+1 >= 4:
+            first,_,count,anchor,weak = previous
+            weak = weak or uid in partial
+            self.pending[uid] = (first,now,count+1,anchor,weak)
+            if now-first >= (7 if weak else 5) and count+1 >= (5 if weak else 4):
                 self.confirmed.add(uid)
         for uid in set(self.pending)-set(hits):
-            if now-self.pending[uid][1]>2.5:
+            _,last,_,anchor,weak = self.pending[uid]
+            if now-last > 2.5 or (weak and (uid in touched or any(
+                    same_body(anchor,v.get("bbox")) and v.get("zone_candidate") not in (None,uid)
+                    for v in main))):
                 del self.pending[uid]
+            elif weak and uid in old_confirmed:
+                # A brief occlusion does not contribute a new observation.
+                self.confirmed.add(uid)
+        self.partial = {uid for uid,entry in self.pending.items() if entry[4]}
         self.uncertain.update(touched)
         self.last = now
 
@@ -157,7 +229,7 @@ class StallReview:
                         and d["confidence"] >= max(.45,match.get("confidence",0)-.12)):
                     match.update(name=d["name"],confidence=d["confidence"])
                 if parked and match.get("zone_candidate") in (None,uid) and not match.get("demo_moving"):
-                    match.update(zone_candidate=uid,zone_basis="sensor-overlap",recorded_display_phase="stopped")
+                    match.update(zone_candidate=uid,zone_basis=d.get("zone_basis","sensor-overlap"),recorded_display_phase="stopped")
                 continue
             if uid and any(v.get("zone_candidate")==uid for v in output):
                 continue
@@ -200,6 +272,8 @@ class StallReview:
                 self.job[0].cancel()
                 self.job = None
             self.pending.clear()
+            self.partial.clear()
+            self.checked.clear()
             self.confirmed.clear()
             self.last_hits.clear()
             self.visible.clear()
@@ -210,11 +284,23 @@ class StallReview:
                 self.observe(*result,main,statuses)
         elif self.last is None or now-self.last >= 1.0:
             self.observe(self.scan(frame),now,main,statuses)
+        for key in self.partial:
+            if key not in self.pending:
+                continue
+            entry = self.pending[key]
+            if now-entry[1] > 2.5 or any(
+                    same_body(entry[3],v.get("bbox")) and
+                    (v.get("zone_candidate") not in (None,key) or v.get("night_verified") is False)
+                    for v in main):
+                self.pending.pop(key,None)
+                self.confirmed.discard(key)
         for v in main:
             if v.get("departing_space") or v.get("demo_moving"):
-                uid = v.get("zone_candidate")
-                self.pending.pop(uid,None)
-                self.confirmed.discard(uid)
+                for uid in {v.get("zone_candidate")} | {
+                        key for key in self.partial if key in self.pending
+                        and same_body(self.pending[key][3],v.get("bbox"))}:
+                    self.pending.pop(uid,None)
+                    self.confirmed.discard(uid)
         for uid in self.zones:
             phase = phases.get(uid) if phases is not None else None
             if uid in departures or phase=="exiting" or statuses[uid] in ("occupied","blocked"):

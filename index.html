@@ -22,7 +22,7 @@
 <script defer="" src="./admin.js?v=20261218-arrange-1"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261218-arrange-1"></script>
-<script defer src="./admin-vision-control.js?v=20261219-monitor"></script>
+<script defer src="./admin-vision-control.js?v=20261219-report"></script>
 <link href="./editor-workbench.css?v=20261218-arrange-1" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261218-arrange-1"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -169,6 +169,10 @@
 <p id="vision-guidance-status" role="status" aria-live="polite" class="muted">利用者アプリへの反映：未開始</p>
 <a href="https://t21j075dz-alt.github.io/parking-guide-user/" target="_blank" rel="noopener noreferrer">利用者アプリを開く</a>
 <button type="button" id="vision-stop">判定を停止</button>
+<div id="vision-report" hidden>
+<button type="button" id="vision-download-report">診断CSVをダウンロード</button>
+<p class="muted" id="vision-report-note"></p>
+</div>
 <p id="vision-job" role="status" aria-live="polite"></p>
 <p id="vision-action-error" role="alert" style="color:var(--danger, #b91c1c)"></p>
 <p id="vision-approval-message" role="status"></p>

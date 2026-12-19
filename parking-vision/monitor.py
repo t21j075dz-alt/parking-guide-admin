@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 import monitor_display
+from accuracy_report import AccuracyReport
 from zone_labels import jp_line, jp_show, OBJECT_NAMES
 
 import argparse
@@ -1201,12 +1202,14 @@ def main():
     sequence = 0
     handled_cycle_number = 0
     visual_recorder = None
+    accuracy = None
     diagnostic_recorder = None
     person_diagnostic_recorder = None
     segmentation_diagnostic_recorder = None
     demo_visible = False
     try:
         folder = recording.start()
+        accuracy = AccuracyReport(folder, control, config, zones, "録画" if video_mode else "ライブ")
         diagnostic_recorder = ParkingDiagnosticRecorder(folder)
         person_diagnostic_recorder = PersonDiagnosticRecorder(folder)
         if segmentation_model is not None:
@@ -1521,6 +1524,9 @@ def main():
             annotated_frame = draw_gate(annotated_frame, gate, cv2)
             visible = review.for_display(vehicles, statuses, track_now) if review else vehicles
             labels = config.get("space_labels") or {}
+            accuracy.observe(track_now if video_mode else now-recording._started,
+                             recording.cycle_number+1 if video_mode else 1,
+                             statuses, demo_phases, visible, review, dark)
             annotated = monitor_display.render(
                 annotated_frame, zones, statuses, visible, blockers, phases, labels,
                 detection_area, track_now if video_mode else None,
@@ -1644,6 +1650,11 @@ def main():
         if segmentation_diagnostic_recorder is not None:
             segmentation_diagnostic_recorder.close()
         recording.close()  # 停止・通信断時にも動画とCSVを確定する。
+        if accuracy is not None:
+            try:
+                accuracy.close()
+            except OSError as exc:
+                print(f"【診断CSVの確定失敗】{exc}",flush=True)
         if managed_visibility:
             try:
                 change_visibility(False)

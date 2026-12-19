@@ -71,6 +71,7 @@
   "parking-vision/label_obstacles.py",
   "parking-vision/monitor.py",
   "parking-vision/monitor_display.py",
+  "parking-vision/accuracy_report.py",
   "parking-vision/stall_review.py",
   "parking-vision/night_vehicle_evidence.py",
   "parking-vision/night_vision.py",

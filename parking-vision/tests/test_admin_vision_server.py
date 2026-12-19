@@ -35,6 +35,18 @@ class AdminVisionServerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_report_requires_finished_job_and_current_id(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(controller.JOB, directory=Path(tmp), mode="video"):
+            path = "/api/vision/accuracy.csv?" + Path(tmp).name
+            headers = {"X-Parking-Admin":controller.TOKEN,"Authorization":"Bearer test-admin-access"}
+            (Path(tmp)/"accuracy.csv").write_bytes(b"test,csv")
+            self.assertEqual(self.request("GET",path)[0],403)
+            with patch.object(controller,"running",return_value=True):
+                self.assertEqual(self.request("GET",path,headers)[0],404)
+            with patch.object(controller,"running",return_value=False):
+                self.assertEqual(self.request("GET",path+"old",headers)[0],404)
+                self.assertEqual(self.request("GET",path,headers),(200,b"test,csv"))
+
     def test_host_and_cross_site_rejected(self):
         self.assertEqual(self.request("GET","/api/vision/session",{"Host":"attacker.example"})[0],403)
         self.assertEqual(self.request("GET","/api/vision/session",{"Sec-Fetch-Site":"cross-site"})[0],403)

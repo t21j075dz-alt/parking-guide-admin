@@ -18,6 +18,7 @@ import tempfile
 import threading
 import webbrowser
 
+from accuracy_report import FILE as REPORT_FILE
 from admin_vision_contract import PROFILES, PROJECT_URL, map_facility, validate_ids, validate_layout, validate_profile
 from pedestrian_flow import gate_settings, daily_history
 from admin_camera_preview import CameraManager, validate_camera
@@ -213,6 +214,14 @@ def running():
     process = JOB["process"]
     return process is not None and process.poll() is None
 
+def finished_report():
+    directory = JOB["directory"]
+    if not directory or running() or JOB["mode"] not in ("live","video","image"):
+        return None
+    path = directory / REPORT_FILE
+    return path if path.is_file() and not path.is_symlink() else None
+
+
 def launch(data):
     if running():
         raise ValueError("別の判定・校正が実行中です")
@@ -315,6 +324,22 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not self.authorized():
                 return self.json({"error":"管理画面から接続してください"}, 403)
+            if path == "/api/vision/accuracy.csv":
+                with LOCK:
+                    report = finished_report()
+                    if not report or urlsplit(self.path).query != report.parent.name:
+                        return self.json({"error":"対象の診断CSVはありません。判定終了後に再度お試しください。"},404)
+                    source = report.open("rb")
+                with source:
+                    self.send_response(200)
+                    self.send_header("Content-Type","text/csv; charset=utf-8")
+                    self.send_header("Content-Disposition",'attachment; filename="parking-accuracy.csv"')
+                    self.send_header("Content-Length",str(os.fstat(source.fileno()).st_size))
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("Cross-Origin-Resource-Policy","same-origin")
+                    self.end_headers()
+                    shutil.copyfileobj(source,self.wfile)
+                return
             if path == "/api/vision/bundle":
                 from admin_vision_bundle import build_bundle
                 with LOCK:
@@ -375,6 +400,7 @@ class Handler(BaseHTTPRequestHandler):
                         except (OSError,ValueError):
                             pass
                     return self.json({"guidance":guidance,"publishRequested":JOB.get("publish",False),"pedestrian":summary, "approval":approval, "running":running(), "mode":JOB["mode"], "profile":JOB["profile"],
+                        "report":directory.name if finished_report() else None,
                         "exit":JOB["exit"], "log":list(LOG), "profiles":profiles,
                         "preview":bool(directory and (directory/"preview.jpg").is_file()),
                         "gate_preview":bool(directory and (directory/"gate-preview.jpg").is_file())})

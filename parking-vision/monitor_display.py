@@ -45,6 +45,8 @@ def details(vehicles, obstacles, phases, labels):
                                ("id_mask_bridged", "輪郭で補完")):
                 if item.get(flag):
                     notes.append(note)
+            if item.get("zone_basis") == "partial-body":
+                notes.append("部分検出")
             if item.get("night_verified") is False:
                 notes.append("夜間未確認")
             if item.get("stationary") or item.get("demo_stopped"):

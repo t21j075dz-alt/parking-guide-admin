@@ -134,9 +134,42 @@
     driveSync();
     cameraSync();
   }
+  const reportButton = $("download-report");
+  reportButton.addEventListener("click", async () => {
+    const id = reportButton.dataset.id;
+    if (!id || running) return;
+    reportButton.disabled = true;
+    try {
+      const response = await fetch("/api/vision/accuracy.csv?" + encodeURIComponent(id), {
+        headers: {"X-Parking-Admin":token, Authorization:"Bearer "+(await refreshAdminAccess()||"")},
+        cache:"no-store"
+      });
+      if (!response.ok) throw new Error("診断CSVを取得できません。接続状態と対象の判定を確認してください。");
+      const data = await response.blob();
+      if (id !== reportButton.dataset.id || !state.remoteAccessToken || document.body.dataset.adminLocked === "true") return;
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(data);
+      link.download = "区画別_精度診断_" + id + ".csv";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch (error) {
+      $("action-error").textContent = error.message;
+    } finally {
+      reportButton.disabled = false;
+    }
+  });
   async function refresh() {
     const status = await api("status");
     running = status.running;
+    const csvId = !running && status.profile === $("profile").value && status.report;
+    reportButton.dataset.id = csvId || "";
+    $("report").hidden = !csvId;
+    $("report-note").textContent = !csvId ? "" :
+      (status.exit ? "途中終了までの記録です。" : "") +
+      "次の判定・校正を始める前に保存してください。" +
+      (status.mode === "image" ? "静止画では駐車を確定できません。" : "録画保存先にも同じCSVがあります。");
     activeProfile = running ? status.profile : null;
     lastMode = status.mode;
     profiles = status.profiles;
@@ -807,7 +840,7 @@
   $("stop").addEventListener("click", () => act("stop", () => ({})));
   $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
   $("mode").addEventListener("change", sync);
-  $("profile").addEventListener("change", () => { fastPreview=false; clearPreview(); refresh().catch(e => $("job").textContent=e.message); });
+  $("profile").addEventListener("change", () => { fastPreview=false; clearPreview(); $("report").hidden=true; reportButton.dataset.id=""; refresh().catch(e => $("job").textContent=e.message); });
   async function poll() {
     try { if (!busy && state.remoteAccessToken && document.body.dataset.adminLocked !== "true") { await refresh(); if(!cameraReady) await initCameras(); void window.ParkingDriveReady?.(); $("connection").textContent="研究PC接続済み（ローカル専用）"; } }
     catch (e) { $("connection").textContent = "研究PCとの通信エラー：" + e.message; }
