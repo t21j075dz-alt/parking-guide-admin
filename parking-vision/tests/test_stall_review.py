@@ -178,3 +178,60 @@ class ReviewTests(unittest.TestCase):
         states,_=self.run_frame(.25)
         self.assertEqual(set(states.values()),{"unknown"})
         self.assertIn("エラー",self.review.warning)
+
+class CrowdedStalls(unittest.TestCase):
+    def setUp(self):
+        self.zones = {uid:[(.1,y),(.3,y),(.3,y+.1),(.1,y+.1)]
+                      for uid,y in (("far",.45),("near",.55))}
+        self.cars = [dict(bbox=[120,y,280,y+300],name="car",image_size=(1000,1000),
+                          confidence=.82,point=(.2,(y+300)/1000)) for y in (250,340)]
+        self.review = StallReview(self.zones,None,[],inside,None)
+        self.review.scan = lambda frame:self.cars
+
+    def step(self,now,main=None):
+        states = dict.fromkeys(self.zones,"unknown")
+        self.review.apply(None,now,main or [],states,{})
+        return states
+
+    def test_two_overlapping_cars_and_one_car(self):
+        for t in range(9):
+            states = self.step(t)
+        self.assertEqual(states,{"near":"occupied","far":"occupied"})
+        self.review.reset()
+        self.cars = self.cars[1:]
+        for t in range(9):
+            states = self.step(t)
+        self.assertEqual(states,{"near":"occupied","far":"unknown"})
+        self.assertEqual(self.review.notes["near"],"車体下部で照合")
+
+    def test_crop_dedup_preserves_two_lower_edges(self):
+        self.review.model = Mock()
+        self.review.model.predict.side_effect=lambda crops,**kw:[None for _ in crops]
+        self.review.boxes=lambda *args:self.cars*2 if args[-1]==(0,0) else []
+        found = StallReview.scan(self.review,np.zeros((1000,1000,3),dtype=np.uint8))
+        self.assertCountEqual([d["lower_uid"] for d in found],["far","near"])
+
+    def test_corroborated_only_by_current_stationary_track(self):
+        self.cars = self.cars[:1]
+        for t in range(8):
+            self.step(t)
+        live = dict(self.cars.pop(),zone_candidate="far",stationary=True,track_id=4)
+        for t in range(8,15):
+            self.assertEqual(self.step(t,[live])["far"],"occupied")
+        self.assertEqual(self.review.notes["far"],"全景の静止車両で再確認")
+        self.assertEqual(self.step(15,[dict(live,demo_moving=True)])["far"],"unknown")
+        self.assertEqual(self.step(16,[live])["far"],"unknown")
+
+    def test_adjacent_car_does_not_cancel_the_other_stall(self):
+        for t in range(9):
+            self.step(t)
+        self.cars.pop(0)
+        self.assertEqual(self.step(9),{"near":"occupied","far":"occupied"})
+        self.step(10)
+        self.step(11)
+        self.assertEqual(self.step(12),{"near":"occupied","far":"unknown"})
+
+    def test_shared_boundary_cannot_activate_two_stalls(self):
+        self.cars = [dict(self.cars[0],bbox=[120,500,280,560],confidence=.32)]
+        for t in range(10):
+            self.assertNotIn("occupied",self.step(t).values())

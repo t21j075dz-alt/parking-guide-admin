@@ -77,6 +77,34 @@ def label(view, text, x, cy, size, color, limit):
     jp_line(view, text, (x, cy+measure(text, size)[1]//2), size, color)
 
 
+def chip_layout(chips, width, height, px):
+    """Reserve the original centres first, then offset crowded labels in short steps."""
+    placed, retry, anchors = [], [], set()
+    d = px(14)
+    def place(x,y,a,chip):
+        x = min(width-a-1, max(a,x))
+        y = min(height-d-1, max(d,y))
+        if any(abs(x-u) < a+c+px(3) and abs(y-v) < 2*d+px(3) for u,v,c,_ in placed):
+            return False
+        placed.append((x,y,a,chip))
+        return True
+    for chip in chips:
+        x,y,text,color = chip
+        a = measure(text,px(17))[0]//2+px(10)
+        if a > px(64) or height < 2*d or (x,y) in anchors:
+            continue
+        anchors.add((x,y))
+        if not place(x,y,a,chip):
+            retry.append((a,chip))
+    for a,chip in retry:
+        x,y = chip[:2]
+        for dx,dy in ((0,-33),(0,33),(-36,-33),(36,33),(36,-33),(-36,33),
+                      (-66,0),(66,0),(0,-66),(0,66),(-66,-33),(66,33)):
+            if place(x+px(dx),y+px(dy),a,chip):
+                break
+    return placed
+
+
 def render(frame, zones, statuses, vehicles, obstacles, phases, labels, area,
            seconds=None, missing=0, review=None, dark=False, still=False):
     import cv2
@@ -111,6 +139,7 @@ def render(frame, zones, statuses, vehicles, obstacles, phases, labels, area,
                         cv2.line(view, (cx,cy), (cx,cy+dy), ink, pen, cv2.LINE_AA)
             if item.get("name") in ("bus", "truck"):
                 chips.append(((x+r)//2, y+px(16), OBJECT_NAMES[item["name"]], color))
+    vehicle_chips, chips = chips, []
     counts = dict.fromkeys(STATES, 0)
     for uid, poly in zones.items():
         state = statuses.get(uid)
@@ -120,18 +149,15 @@ def render(frame, zones, statuses, vehicles, obstacles, phases, labels, area,
         if poly:
             x, y = (round(sum(p[i] for p in poly)*extent/len(poly)) for i, extent in enumerate((width,height)))
             chips.append((x, y, short_label(uid, labels), STATES[state][1]))
-    used = []
-    for x, y, text, color in chips:
-        size = px(17)
-        tw, th = measure(text, size)
-        a, d = tw//2+px(10), px(14)
-        if a > px(64) or height < 2*d:
-            continue
-        x = min(width-a-1, max(a, x))
-        y = min(height-d-1, max(d, y))
-        if any(abs(x-u) < a+c+px(3) and abs(y-v) < 2*d+px(3) for u,v,c in used):
-            continue
-        used.append((x,y,a))
+    layout = chip_layout(chips+vehicle_chips,width,height,px)
+    size, d = px(17), px(14)
+    for x,y,a,(cx,cy,_,color) in layout:
+        if abs(cx-x)>a or abs(cy-y)>d:
+            for ink,weight in ((NAVY,3),(color,1)):
+                cv2.line(view,(cx,cy),(x,y),ink,px(weight),cv2.LINE_AA)
+            cv2.circle(view,(cx,cy),px(3),color,-1,cv2.LINE_AA)
+    for x,y,a,(_,_,text,color) in layout:
+        tw, th = measure(text,size)
         cv2.rectangle(view, (x-a,y-d), (x+a,y+d), NAVY, -1)
         cv2.rectangle(view, (x-a,y-d), (x-a+px(4),y+d), color, -1)
         jp_line(view, text, (x-tw//2+px(2), y+th//2), size, WHITE)

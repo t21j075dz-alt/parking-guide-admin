@@ -33,6 +33,43 @@ def same_body(a, b):
     return area > 0 and overlap >= .65*area
 
 
+def lower_zone(item, zones, inside):
+    """Only accept a clearly localized lower edge, including foreshortened stalls."""
+    if not item.get("image_size") or not item.get("bbox"):
+        return None
+    w,h = item["image_size"]
+    x,y,r,b = item["bbox"]
+    if min(w,h) <= 0 or min(r-x,b-y) < 6:
+        return None
+    points = [((x+u*(r-x))/w,(y+v*(b-y))/h)
+              for v in (.76,.92) for u in (.14,.32,.5,.68,.86)]
+    scores = []
+    for uid,poly in zones.items():
+        xs,ys = zip(*poly)
+        if r/w <= min(xs) or x/w >= max(xs) or b/h <= min(ys) or points[0][1] >= max(ys):
+            continue
+        votes = [inside(p,poly) for p in points]
+        if any(votes):
+            scores.append((sum(votes),uid,votes[7],(max(xs)-min(xs))*w,(max(ys)-min(ys))*h))
+    scores.sort(reverse=True)
+    if not scores or (len(scores)>1 and scores[1][0] >= 3):
+        return None
+    n,uid,center,sw,sh = scores[0]
+    if center and n >= 6 and .12*sw <= r-x <= 1.65*sw and .12*sh <= b-y <= 3.5*sh:
+        return uid
+    return None
+
+
+def distinct(a,b):
+    """Separated bottom centres in two distinct stalls can belong to overlapping cars."""
+    first,second = a.get("lower_uid"),b.get("lower_uid")
+    if not first or not second or first == second:
+        return False
+    x,y,r,s = a["bbox"]
+    u,v,m,n = b["bbox"]
+    return (abs(x+r-u-m) >= .54*max(r-x,m-u) or abs(s-n) >= .27*max(s-y,n-v))
+
+
 def fragment_zone(item, zones, inside):
     """Test the visible body against calibrated polygons, not an extrapolated tyre."""
     w,h = item["image_size"]
@@ -95,6 +132,7 @@ class StallReview:
         self.last_hits = set()
         self.visible = []
         self.checked = set()
+        self.notes = {}
 
     def scan(self, frame):
         h,w = frame.shape[:2]
@@ -126,7 +164,9 @@ class StallReview:
         # 重複タイルの同じ車体をまとめてから、全区画を対象に一対一で照合。
         unique = []
         for d in sorted(detections,key=lambda v:v["confidence"],reverse=True):
-            duplicate = next((s for s in unique if (box_iou(d["bbox"],s["bbox"]) or 0) >= .50),None)
+            d["lower_uid"] = lower_zone(d,self.zones,self.inside)
+            duplicate = next((s for s in unique if (box_iou(d["bbox"],s["bbox"]) or 0) >= .50
+                              and not distinct(d,s)),None)
             if duplicate is None:
                 unique.append(d)
             elif (d.get("name") in {"bus","truck"} and duplicate.get("name") not in {"bus","truck"}
@@ -137,6 +177,12 @@ class StallReview:
     def observe(self, detections, now, main, statuses):
         self.checked = set(self.zones)
         self.visible = []
+        self.notes = {}
+        detections = [dict(d) for d in detections]
+        for d in detections:
+            if "lower_uid" not in d:
+                d["lower_uid"] = lower_zone(d,self.zones,self.inside)
+        main = [dict(v,lower_uid=lower_zone(v,self.zones,self.inside)) for v in main]
         # Weak proposals require a separate location and persistence check.
         for d in detections:
             if d["confidence"] < self.minimum:
@@ -148,11 +194,15 @@ class StallReview:
         for d,(uid,contact,_) in zip(detections,matches):
             self.visible.append(dict(d,zone_candidate=uid))
             touched.update(contact)
+            for key in contact:
+                if not uid or uid != key:
+                    self.notes.setdefault(key,"センサー競合" if not uid else "隣接区画に割当")
             if not uid or statuses[uid] in ("occupied","blocked"):
                 continue
             # 全景で別の区画を占有中の同一車両を二重計上しない。
             if any(v.get("zone_candidate") not in (None,uid) and
-                   (box_iou(d["bbox"],v.get("bbox")) or 0) >= .40 for v in main):
+                   (box_iou(d["bbox"],v.get("bbox")) or 0) >= .40 and not distinct(d,v) for v in main):
+                self.notes[uid] = "全景と区画が不一致"
                 continue
             if any(v.get("zone_candidate")==uid and (v.get("night_verified") is False
                     or v.get("demo_moving") or v.get("departing_space")) for v in main):
@@ -165,12 +215,20 @@ class StallReview:
             if d["zone_candidate"] or d["confidence"] < max(.20,self.minimum*.55):
                 continue
             uid = fragment_zone(d,self.zones,self.inside)
+            lower = d["lower_uid"]
+            if uid and lower and uid != lower:
+                self.notes[uid] = "車体と下部の区画が不一致"
+                continue
+            if not uid and lower and d["confidence"] >= .30:
+                uid = lower
+                d["lower_only"] = True
             if not uid or uid in reserved or statuses[uid] in ("occupied","blocked"):
                 continue
             if any(same_body(d["bbox"],other.get("bbox")) and other.get("zone_candidate") not in (None,uid)
-                   for other in (*main,*self.visible)):
+                   and not distinct(d,other) for other in (*main,*self.visible)):
+                self.notes[uid] = "同一車両の重複候補"
                 continue
-            if any(same_body(d["bbox"],v.get("bbox")) and (v.get("demo_moving")
+            if any(same_body(d["bbox"],v.get("bbox")) and not distinct(d,v) and (v.get("demo_moving")
                    or v.get("departing_space") or v.get("night_verified") is False
                    or v.get("monitored") is False) for v in main):
                 continue
@@ -179,11 +237,41 @@ class StallReview:
         for uid,items in requests.items():
             touched.add(uid)
             if len(items) != 1:
+                self.notes[uid] = "同一区画に複数候補"
                 continue
             d = items[0]
             d.update(zone_candidate=uid,zone_basis="partial-body")
             hits[uid] = d["bbox"]
+            self.notes[uid] = "車体下部で照合" if d.get("lower_only") else "部分車体で照合"
             partial.add(uid)
+        # Recheck a missed scan against a stationary, independently tracked vehicle.
+        # A previously confirmed anchor is required. A stale box alone never counts.
+        for uid in sorted(self.confirmed - hits.keys()):
+            if uid not in self.pending or statuses[uid] in ("occupied","blocked"):
+                continue
+            entry = self.pending[uid]
+            if now-entry[1] > evidence_limit(entry,True):
+                continue
+            candidates = [v for v in main if v.get("zone_candidate") in (None,uid)
+                          and v["lower_uid"] in (None,uid)
+                          and (v.get("zone_candidate")==uid or v["lower_uid"]==uid)
+                          and v.get("track_id") is not None and v.get("confidence",0)>=self.minimum
+                          and (v.get("demo_stopped") or v.get("stationary"))
+                          and not v.get("demo_moving") and not v.get("departing_space")
+                          and v.get("night_verified") is not False and v.get("monitored",True)
+                          and self.stable(entry[3],v["bbox"],not entry[4])]
+            if len(candidates) != 1:
+                continue
+            current = candidates[0]
+            def duplicates_hit(box):
+                if not same_body(current["bbox"],box):
+                    return False
+                other = dict(bbox=box,image_size=current.get("image_size"))
+                other["lower_uid"] = lower_zone(other,self.zones,self.inside)
+                return not distinct(current,other)
+            if not any(duplicates_hit(box) for box in hits.values()):
+                hits[uid] = candidates[0]["bbox"]
+                self.notes[uid] = "全景の静止車両で再確認"
         self.last_hits = set(hits)
         old_confirmed = self.confirmed.copy()
         self.confirmed.clear()
@@ -202,8 +290,16 @@ class StallReview:
         for uid in set(self.pending)-set(hits):
             _,last,_,anchor,weak = self.pending[uid]
             parked = uid in old_confirmed
-            reassigned = any(other != uid and (box_iou(anchor,box) or 0) >= .45
-                             for other,box in hits.items())
+            reassigned = False
+            for other,box in hits.items():
+                if (box_iou(anchor,box) or 0) < .45:
+                    continue
+                if any(d.get("zone_candidate")==other and d.get("lower_uid")==other
+                       and distinct(dict(bbox=anchor,lower_uid=uid),d)
+                       for d in self.visible):
+                    continue
+                reassigned = True
+                break
             if reassigned or now-last > evidence_limit(self.pending[uid],parked) or (weak and uid in touched):
                 del self.pending[uid]
             elif parked:
@@ -225,7 +321,9 @@ class StallReview:
             return main
         output = [dict(v) for v in main]
         # Match the live box, not an old image, during a missed scan.
-        for uid in self.confirmed - self.last_hits:
+        for uid in self.confirmed:
+            if uid in self.last_hits and self.notes.get(uid) != "全景の静止車両で再確認":
+                continue
             if statuses.get(uid) != "occupied":
                 continue
             anchor = self.pending[uid][3]
@@ -243,6 +341,9 @@ class StallReview:
                 continue
             overlap,match = max(((box_iou(d["bbox"],v.get("bbox")) or 0,v)
                                  for v in output), key=lambda item:item[0],default=(0,None))
+            if overlap >= .45 and uid and match.get("zone_candidate") not in (None,uid):
+                if distinct(d,dict(match,lower_uid=lower_zone(match,self.zones,self.inside))):
+                    overlap = 0
             if overlap >= .45:
                 if (d.get("name") in {"bus","truck"} and match.get("name") not in {"bus","truck"}
                         and d["confidence"] >= max(.45,match.get("confidence",0)-.12)):
@@ -296,6 +397,7 @@ class StallReview:
             self.confirmed.clear()
             self.last_hits.clear()
             self.visible.clear()
+            self.notes.clear()
             self.last = None
         elif self.executor:
             result = self._poll(frame,now)
@@ -316,10 +418,16 @@ class StallReview:
                             (box_iou(entry[3],v.get("bbox")) or 0) >= .40)
                 if not overlaps:
                     continue
+                if target not in (None,uid) and v.get("image_size"):
+                    old = dict(bbox=entry[3],image_size=v["image_size"])
+                    old["lower_uid"] = lower_zone(old,self.zones,self.inside)
+                    if old["lower_uid"] == uid and distinct(old,dict(v,lower_uid=lower_zone(v,self.zones,self.inside))):
+                        continue
                 if moving or v.get("night_verified") is False or target not in (None,uid):
                     conflict = True
                     break
             if expired or conflict:
+                self.notes[uid] = "確認期限超過" if expired else "移動・区画競合"
                 self.pending.pop(uid,None)
                 self.confirmed.discard(uid)
         for uid in self.zones:

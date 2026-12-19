@@ -28,3 +28,13 @@ class MonitorDisplayTests(unittest.TestCase):
         self.assertTrue((frame==125).all())
         self.assertEqual(video.shape, ui.render(*args).shape)
         self.assertEqual(ui.table([],video.shape,8,True).shape, video.shape)
+
+    def test_dense_labels_follow_distinct_stalls(self):
+        chips = [(190+i*44,185-i*18,"B-"+str(11+i),ui.RED) for i in range(8)]
+        chips += [(1150,170+i*37,"A-"+str(10-i),ui.GRAY) for i in range(10)]
+        chips += [(1140,292,"トラック",ui.BLUE)]
+        layout = ui.chip_layout(chips,1280,720,round)
+        self.assertEqual(len(layout),len(chips))
+        for i,(x,y,a,_) in enumerate(layout):
+            for u,v,c,_ in layout[:i]:
+                self.assertTrue(abs(x-u)>=a+c+3 or abs(y-v)>=31)
