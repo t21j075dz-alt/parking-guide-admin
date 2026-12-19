@@ -22,7 +22,7 @@
 <script defer="" src="./admin.js?v=20261218-arrange-1"></script>
 <script defer="" src="./recording-demo.js?v=20261211-coverage-1"></script>
 <script defer src="./camera-labels.js?v=20261218-arrange-1"></script>
-<script defer src="./admin-vision-control.js?v=20261219-report"></script>
+<script defer src="./admin-vision-control.js?v=20261220-vacancy"></script>
 <link href="./editor-workbench.css?v=20261218-arrange-1" rel="stylesheet"/>
 <script defer="" src="./editor-workbench.js?v=20261218-arrange-1"></script>
 <link href="./experience.css" rel="stylesheet"/>
@@ -159,7 +159,7 @@
 <section class="vision-people-summary"><h3>歩行者の入退場・営業日別集計</h3><label class="check-row" data-vision-live-only><input id="vision-record-people" type="checkbox">ライブ判定を営業集計として保存（クラウド送信とは独立）</label><p id="vision-pedestrian" role="status">歩行者集計：未実行</p><p data-vision-live-only id="vision-history" style="white-space:pre-line"></p></section>
 <label>判定モード<select id="vision-mode"><option value="image">静止画像の判定（ローカルのみ）</option><option value="video">録画YOLO判定</option><option value="live">リアルタイムYOLO判定</option></select></label>
 <details id="vision-initial-empty-box" hidden><summary>日光録画の冒頭で空きと確認した区画（任意）</summary>
-<p class="muted">元録画の最初の映像を目視し、車や障害物がいないと確認した区画だけ選択してください。未選択は未確認から開始し、出庫などの検知後に案内対象になります。</p>
+<p class="muted">開始後の映像でも選べます。ここでの選択は先頭の確認画面に引き継ぎます。</p>
 <label>目視確認済みの空き区画（Ctrl / Shiftで複数選択）<select id="vision-initial-empty" multiple size="5"></select></label>
 </details>
 <label class="check-row" data-vision-recording-only><input id="vision-loop" type="checkbox">録画を繰り返す</label>
@@ -176,6 +176,12 @@
 <p id="vision-job" role="status" aria-live="polite"></p>
 <p id="vision-action-error" role="alert" style="color:var(--danger, #b91c1c)"></p>
 <p id="vision-approval-message" role="status"></p>
+<fieldset id="vision-vacancy" hidden style="min-width:0;border:1px solid #94a3b8;border-radius:10px">
+<legend>この場面で空いている区画（任意）</legend>
+<p class="muted">枠内の路面が見え、車や人、障害物がない区画だけ選んでください。隠れている区画は選ばずに進めます。前の場面で選んだ区画は再選択不要です。</p>
+<div id="vision-vacancy-list" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(116px,1fr));gap:6px;max-height:32vh;overflow:auto;padding:4px"></div>
+<p id="vision-vacancy-count" role="status"></p>
+</fieldset>
 <button type="button" id="vision-approve" hidden>映像と区画の一致を確認・続行</button>
 <p class="muted">開始前に区画とセンサーの位置を確認してください。判定中は番号の左の色が区画の状態、四隅の色が車両などの状態を示します。</p>
 <section id="vision-screen" aria-label="判定モニター" hidden>

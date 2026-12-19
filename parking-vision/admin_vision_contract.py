@@ -110,7 +110,7 @@ def readback_status(writer, rows):
         saved = json.load(res)
     return compare_saved_rows(rows, saved)
 
-def approve_preview(control, view, cv2, description):
+def approve_preview(control, view, cv2, description, empty_choices=None, selected=None):
     """Wait for a unique browser confirmation; no native window or silent approval."""
     import secrets
     import time
@@ -125,12 +125,18 @@ def approve_preview(control, view, cv2, description):
         raise ValueError("確認用の映像を表示できません。録画を開始しません")
     approval = directory / "approval.json"
     pending = directory / "approval.tmp"
-    pending.write_text(json.dumps({"id": key, "description": description}, ensure_ascii=False), encoding="utf-8")
+    pending.write_text(json.dumps({"id": key, "description": description, "emptyChoices": empty_choices or []}, ensure_ascii=False), encoding="utf-8")
     os.replace(pending, approval)
     try:
         while not (directory / "stop").exists():
             answer = directory / ("approved-" + key)
             if answer.exists():
+                if selected is not None:
+                    ids = json.loads(answer.read_text(encoding="utf-8") or "[]")
+                    allowed = {item["uid"] for item in empty_choices or []}
+                    if not isinstance(ids, list) or any(i not in allowed for i in ids):
+                        raise ValueError("空き区画を確認できません")
+                    selected[:] = ids
                 answer.unlink()
                 return True
             time.sleep(.1)

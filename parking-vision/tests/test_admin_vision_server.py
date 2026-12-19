@@ -10,6 +10,19 @@ from unittest.mock import patch
 import admin_vision_server as controller
 
 class AdminVisionServerTests(unittest.TestCase):
+    def test_empty_selection_is_bound_to_the_current_preview(self):
+        headers = {"X-Parking-Admin":controller.TOKEN,"Authorization":"Bearer test-admin-access",
+                   "Content-Type":"application/json","Origin":self.origin}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(controller.JOB, directory=Path(tmp), mode="video"), patch.object(controller,"running",return_value=True):
+            pending = {"id":"xyz","emptyChoices":[{"uid":"a"}]}
+            (Path(tmp)/"approval.json").write_text(json.dumps(pending))
+            def send(key,ids):
+                return self.request("POST","/api/vision/approve",headers,json.dumps({"id":key,"emptyIds":ids}))[0]
+            for key, ids in [("old",["a"]),("xyz",["b"]),("xyz",["a","a"]),("xyz","a")]:
+                self.assertEqual(send(key,ids),400)
+            self.assertEqual(send("xyz",["a"]),200)
+            self.assertEqual(json.loads((Path(tmp)/"approved-xyz").read_text()),["a"])
+
     def setUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), controller.Handler)
         self.port = self.server.server_address[1]

@@ -117,6 +117,7 @@
   "parking-vision/vehicle_mask_dataset.py",
   "parking-vision/vehicle_segmentation.py",
   "parking-vision/vehicle_zone.py",
+  "parking-vision/vacancy_reference.py",
   "parking-vision/verify_map_alignment.py",
   "parking-vision/video_demo_calibrate_window.ps1",
   "parking-vision/video_demo_drop.ps1",

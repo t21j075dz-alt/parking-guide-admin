@@ -495,7 +495,16 @@ class Handler(BaseHTTPRequestHandler):
                     pending = json.loads((directory/"approval.json").read_text(encoding="utf-8"))
                     if data.get("id") != pending["id"]:
                         raise ValueError("確認対象が変更されました。再読み込みしてください")
-                    (directory / ("approved-" + pending["id"])).touch()
+                    options = pending.get("emptyChoices", [])
+                    allowed = {item["uid"] for item in options}
+                    ids = data.get("emptyIds", [item["uid"] for item in options if item.get("checked")])
+                    if (not isinstance(ids, list) or any(not isinstance(i, str) or i not in allowed for i in ids)
+                            or len(set(ids)) != len(ids)):
+                        raise ValueError("表示中の区画から選んでください")
+                    answer = directory / ("approved-" + pending["id"])
+                    tmp = answer.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(ids), encoding="utf-8")
+                    os.replace(tmp, answer)
                 elif action == "/api/vision/register":
                     if running():
                         raise ValueError("判定中は登録を変更できません")

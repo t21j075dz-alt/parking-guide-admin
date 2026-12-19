@@ -1124,11 +1124,12 @@ def main():
             initial_empty_deadline = 0
             print(f"【初期空車確認が無効】確認日時を解釈できません: {type(exc).__name__}")
     verified_video_empty = parse_verified_empty(args.verified_empty, zones) if video_mode else []
+    vacancy = None
     nikko_replay = video_mode and config["facility_id"] == "nikko-test-001"
     if nikko_replay:
         print(f"【日光録画】画角内{len(zones)}区画を判定。"
-              f"冒頭で目視確認済みの空き={len(verified_video_empty)}。"
-              "それ以外は未確認から始めます。画角外は判定対象外です。")
+              f"冒頭の空き候補={len(verified_video_empty)}。"
+              "全区画を未確認から始めます。画角外は判定対象外です。")
     elif video_mode and args.verified_empty:
         print("【自宅録画】初期の空車確認は従来の録画用状態機械では使用しません。")
     confirmed_empty = ([] if video_mode else
@@ -1152,7 +1153,7 @@ def main():
     print(f"【区画位置の判定】{geometry_mode}")
     demo_machine = (RecordedParkingStateMachine(
         zones, geometry_mode=geometry_mode,
-        initially_confirmed_empty_uids=(verified_video_empty if nikko_replay else None))
+        initially_confirmed_empty_uids=([] if nikko_replay else None))
         if video_mode else None)
     if video_mode and args.segmentation_tracking:
         print(f"【区画位置の判定】{geometry_mode}（比較実験・クラウド無送信）")
@@ -1231,12 +1232,24 @@ def main():
                 # 画角が動く映像は静止カメラ用の一組の区画座標では判定できない。
                 # 先頭・中間・末尾の映像それぞれに区画を重ねて目視確認。
                 from import_nikko_map_alignment import verify_samples
+                from vacancy_reference import VacancyReference, choices as vacancy_choices
+                vacancy = VacancyReference(zones)
                 if control is None:
+                    vacancy.register(first_frame, verified_video_empty)
                     verify_samples(args.video, zones, (first_w, first_h), space_labels=config.get("space_labels"), detection_area=detection_area)
                 else:
                     from admin_vision_contract import approve_preview
+                    def approve_sample(view, message, raw_frame, first):
+                        selected = list(verified_video_empty) if first else []
+                        options = vacancy_choices(raw_frame, zones, config.get("space_labels"), selected)
+                        if not approve_preview(control, view, cv2, message, options, selected):
+                            return False
+                        vacancy.register(raw_frame, selected)
+                        return True
+
                     verify_samples(args.video, zones, (first_w, first_h),
-                        approve=lambda view, message: approve_preview(control, view, cv2, message), space_labels=config.get("space_labels"), detection_area=detection_area)
+                        sample_approve=approve_sample, space_labels=config.get("space_labels"), detection_area=detection_area)
+                print(f"【空き路面の照合】基準を登録できた区画は{len(vacancy.samples)}区画です。")
             elif control is not None:
                 from admin_vision_contract import approve_preview
                 if not approve_preview(control, draw_demo_watermark(overlay(first_frame, zones,
@@ -1247,7 +1260,7 @@ def main():
                 print(f"【実演中止】録画と{len(zones)}区画が一致しないため共有しません。")
                 return
             if nikko_replay:
-                print("【日光の初期状態】目視確認済み以外は「未確認」。"
+                print("【日光の初期状態】空きは目視登録した路面との照合または出庫後に判定します。"
                       "動画の映像に基づいて車の入庫・停車・退出を追跡します。")
             else:
                 print("【自宅録画の初期状態】全区画「空き」から開始します。"
@@ -1284,11 +1297,13 @@ def main():
                 # 同じ動画の2周目を別の観測として開始する。前周の車両ID、
                 # 停止秒数、占有状態、通知の差分を絶対に引き継がない。
                 handled_cycle_number = recording.cycle_number
+                if vacancy is not None:
+                    vacancy.reset()
                 if review is not None:
                     review.reset()
                 demo_machine = RecordedParkingStateMachine(
                     zones, geometry_mode=geometry_mode,
-                    initially_confirmed_empty_uids=(verified_video_empty if nikko_replay else None))
+                    initially_confirmed_empty_uids=([] if nikko_replay else None))
                 if box_smoother is not None:
                     box_smoother = DisplayBoxSmoother()
                 tracks = VehicleTracker(config["facility_id"], config["camera_id"],
@@ -1489,6 +1504,8 @@ def main():
                 )
                 if review is not None:
                     review.apply(frame,video_seconds,monitored_vehicles,statuses,demo_phases,dark)
+                if vacancy is not None:
+                    vacancy.apply(frame, video_seconds, statuses, demo_phases, vehicles, blockers, review, dark)
                 changed = (statuses != previous_statuses
                            or demo_phases != previous_demo_phases)
                 if changed:
@@ -1534,7 +1551,7 @@ def main():
             labels = config.get("space_labels") or {}
             accuracy.observe(track_now if video_mode else now-recording._started,
                              recording.cycle_number+1 if video_mode else 1,
-                             statuses, demo_phases, visible, review, dark)
+                             statuses, demo_phases, visible, review, dark, vacancy=vacancy)
             annotated = monitor_display.render(
                 annotated_frame, zones, statuses, visible, blockers, phases, labels,
                 detection_area, track_now if video_mode else None,

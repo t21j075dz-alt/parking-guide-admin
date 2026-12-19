@@ -11,7 +11,7 @@ FILE = "accuracy.csv"
 STATUS = {"occupied":"駐車中", "available":"空き", "blocked":"障害物", "unknown":"未確認"}
 PHASE = {"parking_in":"入庫中","exiting":"出庫中","stopped":"停車中","available":"空き","unknown":"未確認"}
 HEADER = ("記録日時","入力","カメラ","周回","経過秒","記録区分","区画ID","区画名","判定結果","録画動作",
-          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先","個別拡大の対象")
+          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先","個別拡大の対象","空き判定の根拠")
 
 
 def safe(value):
@@ -33,7 +33,8 @@ class AccuracyReport:
         self.writer = csv.writer(self.stream)
         self.writer.writerow(HEADER)
 
-    def observe(self, seconds, cycle, statuses, phases, vehicles, review, dark=False):
+    def observe(self, seconds, cycle, statuses, phases, vehicles, review, dark=False, vacancy=None):
+        self.vacancy_notes = dict(vacancy.decisions) if vacancy is not None else None
         held = (review.confirmed - review.last_hits) | review.visual_hold if review else set()
         signature = (cycle,tuple((statuses.get(k), (phases or {}).get(k), k in held) for k in self.ids))
         key = (seconds,signature)
@@ -62,6 +63,9 @@ class AccuracyReport:
             if pending:
                 item = supplemental.get(uid,item)
                 count,duration = pending[2],round(pending[1]-pending[0],3)
+            evidence = ""
+            if self.vacancy_notes is not None and uid in self.zones:
+                evidence = self.vacancy_notes.get(uid, "空き基準未設定" if state=="unknown" else "")
             if uid not in self.zones:
                 reason = "区画座標なし"
             elif state == "blocked":
@@ -77,7 +81,7 @@ class AccuracyReport:
             elif state == "occupied":
                 reason = "通常判定・状態保持を含む"
             elif state=="available":
-                reason = "既知の空き・出庫後" if self.source=="録画" else "空き確認済み"
+                reason = evidence or ("既知の空き・出庫後" if self.source=="録画" else "空き確認済み")
             elif self.source == "静止画":
                 reason = "静止画のため未確定"
             elif review and (dark or review.warning):
@@ -101,7 +105,7 @@ class AccuracyReport:
             age = round(max(0,review.last-pending[1]),3) if pending and review.last is not None else ""
             self.writer.writerow(prefix+[safe(uid),safe(short_label(uid,self.names)),result,
                 PHASE.get(phases.get(uid),""),safe(reason),OBJECT_NAMES.get(item.get("name"),""),
-                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned),focused])
+                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned),focused,safe(evidence)])
         self.stream.flush()
         self.last = key
 

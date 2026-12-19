@@ -124,7 +124,7 @@ def video_info(video):
         source.release()
 
 
-def verify_samples(video, zones, dimensions, approve=None, space_labels=None, detection_area=None):
+def verify_samples(video, zones, dimensions, approve=None, space_labels=None, detection_area=None, sample_approve=None):
     import cv2
     from monitor import overlay
     from video_demo_support import draw_demo_watermark
@@ -146,6 +146,12 @@ def verify_samples(video, zones, dimensions, approve=None, space_labels=None, de
                 raise ValueError("録画の途中で画像サイズが変わりました")
             view=overlay(frame,zones,{uid:"unknown" for uid in zones},[],[],space_labels=space_labels,detection_area=detection_area)
             view=draw_demo_watermark(view,cv2,index/fps)
+            if sample_approve is not None:
+                part = "先頭" if index == 0 else "末尾" if index == count-1 else "中間"
+                msg = f"日光録画（{part}） 区画位置を確認してください（{index+1}/{count}）"
+                if not sample_approve(view, msg, frame, index == 0):
+                    raise ValueError("位置合わせ確認を中止しました")
+                continue
             if approve is not None:
                 if not approve(view, f"日光録画：フレーム {index+1}/{count} の区画位置を確認してください"):
                     raise ValueError("位置合わせ確認を中止しました")

@@ -48,7 +48,51 @@
       for (const value of values) row.insertCell().textContent = value;
     }
   }
+  function selectedVacancies() {
+    return Array.from($("vacancy-list").querySelectorAll('button[aria-pressed="true"]'), b => b.dataset.uid);
+  }
+  function showVacancies(pending) {
+    const box = $("vacancy"), list = $("vacancy-list");
+    const options = pending?.emptyChoices || [];
+    const key = options.length ? pending.id : "";
+    if (box.dataset.sample === key) return;
+    box.dataset.sample = key;
+    box.hidden = !key;
+    list.replaceChildren();
+    list.scrollTop = 0;
+    const count = () => {
+      $("vacancy-count").textContent = "この場面で選択中　" + selectedVacancies().length + " 区画";
+    };
+    for (const item of options) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.uid = item.uid;
+      button.style.cssText = "height:auto;display:grid;gap:4px;padding:5px;border-radius:8px;width:100%";
+      const img = document.createElement("img");
+      img.alt = "";
+      img.style.cssText = "width:100%;height:74px;object-fit:contain;background:#0f172a";
+      img.src = "data:image/jpeg;base64," + item.thumbnail;
+      const label = document.createElement("span");
+      button.append(img, label);
+      const select = on => {
+        button.setAttribute("aria-pressed", String(on));
+        button.style.background = on ? "#00634b" : "#e2e8f0";
+        button.style.color = on ? "white" : "#0f172a";
+        label.textContent = (on ? "✓ " : "") + item.label;
+      };
+      select(!!item.checked);
+      button.addEventListener("click", () => {
+        if (busy) return;
+        select(button.getAttribute("aria-pressed") !== "true");
+        count();
+      });
+      list.append(button);
+    }
+    count();
+  }
   function clearPreview() {
+    approvalId = null;
+    showVacancies(null);
     if (full()) document.exitFullscreen().catch(() => {});
     screen.hidden = true;
     updateDetails(null);
@@ -246,6 +290,7 @@
       approvalId = null;
       clearPreview();
     }
+    showVacancies(approvalId ? nextApproval : null);
     sync();
   }
   async function act(action, build) {
@@ -838,7 +883,7 @@
   $("start").addEventListener("click",()=>startDetection(false));
   $("start-shared").addEventListener("click",()=>startDetection(true));
   $("stop").addEventListener("click", () => act("stop", () => ({})));
-  $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId})));
+  $("approve").addEventListener("click", () => act("approve", () => ({id:approvalId, emptyIds:selectedVacancies()})));
   $("mode").addEventListener("change", sync);
   $("profile").addEventListener("change", () => { fastPreview=false; clearPreview(); $("report").hidden=true; reportButton.dataset.id=""; refresh().catch(e => $("job").textContent=e.message); });
   async function poll() {
