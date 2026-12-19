@@ -82,8 +82,61 @@ def sensor_candidate(detection, zones, inside):
     return _clear_choice(scores), touched, anchor
 
 
-def sensor_matches(vehicles, zones, inside):
-    """車両と区画の双方で候補を比較。同程度の候補には割り当てない。"""
+def _assignment(rows,keys):
+    """Return an optimizer with an optional excluded edge and unmatched rows."""
+    index = {uid:i for i,uid in enumerate(keys)}
+    # Small local groups do not require additional packages.
+    if len(keys)<=7 and len(rows)<=8:
+        def solve(exclude=None):
+            @lru_cache(None)
+            def best(i,used):
+                if i == len(rows):
+                    return 0.,()
+                answer = best(i+1,used)
+                for uid,value in rows[i].items():
+                    bit = 1 << index[uid]
+                    if used & bit or (i,uid)==exclude:
+                        continue
+                    score,pairs = best(i+1,used|bit)
+                    if score+value > answer[0]:
+                        answer = score+value,((i,uid),)+pairs
+                return answer
+            result = best(0,0)
+            best.cache_clear()
+            return result
+        return solve
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+    weight = np.zeros((len(rows),len(keys)+len(rows)))
+    for i,row in enumerate(rows):
+        for uid,value in row.items():
+            weight[i,index[uid]] = value
+    def solve(exclude=None):
+        matrix = weight.copy()
+        if exclude:
+            i,uid = exclude
+            matrix[i,index[uid]] = 0
+        ii,jj = linear_sum_assignment(-matrix)
+        return float(matrix[ii,jj].sum()),[(int(i),keys[j]) for i,j in zip(ii,jj) if matrix[i,j]>0]
+    return solve
+
+
+def _joint_choices(rows):
+    """Keep only edges whose removal makes the best assignment materially worse."""
+    solve = _assignment(rows,sorted({uid for row in rows for uid in row}))
+    best,pairs = solve()
+    return {i:uid for i,uid in pairs if best-solve((i,uid))[0] >= .16-1e-9}
+
+
+def _separate_boxes(a,b):
+    """Nearly coincident detections must not fill two adjacent spaces."""
+    x,y,r,s = a
+    u,v,m,n = b
+    return (abs(x+r-u-m) >= .40*max(r-x,m-u) or abs(s-n) >= .20*max(s-y,n-v))
+
+
+def sensor_matches(vehicles, zones, inside, joint=None):
+    """Resolve competing sensors together without filling unsupported spaces."""
     options = [_sensor_options(d,zones,inside) for d in vehicles]
     winners = [None]*len(options)
     requests = {}
@@ -91,13 +144,58 @@ def sensor_matches(vehicles, zones, inside):
         uid = _clear_choice(scores)
         if uid is not None:
             requests.setdefault(uid,{})[i] = scores[uid]
+    reliable = {i for i,v in enumerate(vehicles) if v.get("confidence",1) >= .35
+                and v.get("night_verified") is not False}
     for uid,ranking in requests.items():
-        reliable = {i:score for i,score in ranking.items()
-                    if vehicles[i].get("confidence",1) >= .35
-                    and vehicles[i].get("night_verified") is not False}
-        i = _clear_choice(reliable or ranking)
+        i = _clear_choice({k:v for k,v in ranking.items() if k in reliable} or ranking)
         if i is not None:
             winners[i] = uid
+
+    # Resolve only connected groups with multiple vehicles and alternative zones.
+    # A single ambiguous vehicle never gains a stall by elimination alone.
+    edges = {}
+    by_zone = {}
+    for i in sorted(reliable):
+        scores = options[i][0]
+        if not scores:
+            continue
+        peak = max(scores.values())
+        row = {uid:v for uid,v in scores.items() if v>=.44 and peak-v<=.24}
+        if not row:
+            continue
+        edges[i] = row
+        for uid in row:
+            by_zone.setdefault(uid,set()).add(i)
+    remaining = set(edges)
+    while remaining:
+        todo = [remaining.pop()]
+        group = []
+        while todo:
+            i = todo.pop()
+            group.append(i)
+            for uid in edges[i]:
+                new = by_zone[uid] & remaining
+                remaining.difference_update(new)
+                todo.extend(new)
+        if len(group)<2 or not any(len(edges[i])>1 for i in group):
+            continue
+        if any(not _separate_boxes(vehicles[i]["bbox"],vehicles[j]["bbox"])
+               for k,i in enumerate(group) for j in group[:k]):
+            continue
+        try:
+            chosen = _joint_choices([edges[i] for i in group])
+        except ImportError:
+            # Minimal offline tools without SciPy retain the conservative local result.
+            continue
+        claimed = set(chosen.values())
+        for k,i in enumerate(group):
+            uid = chosen.get(k)
+            if joint is not None and uid and winners[i]!=uid:
+                joint.add(uid)
+            winners[i] = uid
+        for i,uid in enumerate(winners):
+            if i not in group and uid in claimed:
+                winners[i] = None
     return [(winners[i], touched, anchor)
             for i,(_,touched,anchor) in enumerate(options)]
 

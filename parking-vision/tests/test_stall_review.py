@@ -235,3 +235,44 @@ class CrowdedStalls(unittest.TestCase):
         self.cars = [dict(self.cars[0],bbox=[120,500,280,560],confidence=.32)]
         for t in range(10):
             self.assertNotIn("occupied",self.step(t).values())
+
+    def test_small_distant_fragment_with_pixel_noise(self):
+        zones = {"a":[(.1,.1),(.14,.1),(.14,.13),(.1,.13)]}
+        review = StallReview(zones,None,[],inside,None)
+        for t in range(8):
+            x = 102+t%2
+            d = dict(bbox=[x,102,x+5,109],image_size=(1000,1000),confidence=.51)
+            review.observe([d],t,[],{"a":"unknown"})
+            self.assertEqual(review.confirmed,{"a"} if t==7 else set())
+        self.assertEqual(review.notes["a"],"車体端で照合")
+        review.reset()
+        review.observe([dict(d,confidence=.25)],0,[],{"a":"unknown"})
+        self.assertFalse(review.pending)
+
+    def test_stationary_track_can_bridge_ambiguous_sensor_only_until_movement(self):
+        self.cars = self.cars[:1]
+        for t in range(7):
+            self.step(t)
+        main = dict(self.cars.pop(),track_id=15,stationary=True,zone_touched=["far","near"])
+        # Full frame track has no usable bottom-centre estimate.
+        main.pop("image_size")
+        for t in range(7,14):
+            self.assertEqual(self.step(t,[main])["far"],"occupied")
+        self.assertEqual(self.step(14,[dict(main,departing_space=True)])["far"],"unknown")
+
+    def test_csv_explains_adjacent_assignments(self):
+        import csv
+        from tempfile import TemporaryDirectory
+        from accuracy_report import AccuracyReport
+        with TemporaryDirectory() as folder:
+            report = AccuracyReport(folder,None,{"space_labels":{"far":"B-17","near":"B-16"}},self.zones,"録画")
+            for t in range(7):
+                report.observe(t,1,self.step(t),None,[],self.review)
+            report.close()
+            with report.path.open(encoding="utf-8-sig") as stream:
+                rows = list(csv.DictReader(stream))
+            far,near = rows[-2:]
+            self.assertEqual(far["センサー接触候補数"],"2")
+            self.assertEqual(far["接触候補の割当先"],"B-16、B-17")
+            self.assertEqual(near["区画照合の詳細"],"複数車両の一対一照合")
+            self.assertEqual(near["判定結果"],"駐車中")

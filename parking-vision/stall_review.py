@@ -97,6 +97,46 @@ def fragment_zone(item, zones, inside):
     return uid if any(inside(points[i],poly) for i in (7,12,17)) else None
 
 
+def edge_fragment(item, zones, inside):
+    """A narrow sliver can miss the sensor. Require an unambiguous visible strip."""
+    x,y,r,b = item["bbox"]
+    w,h = item["image_size"]
+    if min(r-x,b-y)<4 or item.get("confidence",0)<.30 or item.get("night_verified") is False:
+        return None
+    points = [((x+u*(r-x))/w,(y+v*(b-y))/h)
+              for v in (.60,.77,.94) for u in (.20,.35,.50,.65,.80)]
+    choices = []
+    for uid,poly in zones.items():
+        xs,ys = zip(*poly)
+        if r/w <= min(xs) or x/w >= max(xs) or b/h <= min(ys) or points[0][1] >= max(ys):
+            continue
+        votes = [inside(p,poly) for p in points]
+        if sum(votes) >= 3:
+            choices.append((uid,votes,(max(xs)-min(xs))*w,(max(ys)-min(ys))*h))
+    if len(choices) != 1:
+        return None
+    uid,votes,sw,sh = choices[0]
+    small = min(sw,sh)<=40 and item["confidence"]>=.35
+    if not small and min(r-x,b-y)<6:
+        return None
+    if not (.08*sw <= r-x <= 1.5*sw and .08*sh <= b-y <= 3*sh):
+        return None
+    if sum(votes)>=9 and votes[7] and votes[12]:
+        return uid
+    return None
+
+
+def anchored_track(v,uid,anchor):
+    """Use an unchanged tracked box when the sensor vote alone becomes ambiguous."""
+    if v.get("zone_candidate") or v.get("lower_uid"):
+        return False
+    if uid not in (v.get("zone_touched") or ()):
+        return False
+    if v.get("zone_smoothed") not in (None,uid):
+        return False
+    return (box_iou(anchor,v.get("bbox")) or 0)>=.75
+
+
 # Only an already confirmed full-body observation can bridge a missed scan.
 # Never advance the evidence clock while holding the previous state.
 def evidence_limit(entry, confirmed):
@@ -133,6 +173,7 @@ class StallReview:
         self.visible = []
         self.checked = set()
         self.notes = {}
+        self.contacts = {}
 
     def scan(self, frame):
         h,w = frame.shape[:2]
@@ -178,6 +219,7 @@ class StallReview:
         self.checked = set(self.zones)
         self.visible = []
         self.notes = {}
+        self.contacts = {}
         detections = [dict(d) for d in detections]
         for d in detections:
             if "lower_uid" not in d:
@@ -188,15 +230,17 @@ class StallReview:
             if d["confidence"] < self.minimum:
                 self.visible.append(dict(d,zone_candidate=None))
         detections = [d for d in detections if d["confidence"] >= self.minimum]
-        matches = sensor_matches(detections,self.zones,self.inside)
+        joint = set()
+        matches = sensor_matches(detections,self.zones,self.inside,joint)
         hits = {}
         touched = set()
         for d,(uid,contact,_) in zip(detections,matches):
-            self.visible.append(dict(d,zone_candidate=uid))
+            self.visible.append(dict(d,zone_candidate=uid,zone_touched=contact))
             touched.update(contact)
             for key in contact:
                 if not uid or uid != key:
-                    self.notes.setdefault(key,"センサー競合" if not uid else "隣接区画に割当")
+                    self.notes.setdefault(key,"区画候補が競合" if not uid and len(contact)>1
+                                          else "センサー接触・割当なし" if not uid else "隣接区画に割当")
             if not uid or statuses[uid] in ("occupied","blocked"):
                 continue
             # 全景で別の区画を占有中の同一車両を二重計上しない。
@@ -208,6 +252,7 @@ class StallReview:
                     or v.get("demo_moving") or v.get("departing_space")) for v in main):
                 continue
             hits[uid] = d["bbox"]
+            self.notes[uid] = "複数車両の一対一照合" if uid in joint else "センサーで照合"
         # Only use fragments where the ordinary sensor has no decisive assignment.
         requests = {}
         reserved = {uid for uid,_,_ in matches if uid}
@@ -222,6 +267,10 @@ class StallReview:
             if not uid and lower and d["confidence"] >= .30:
                 uid = lower
                 d["lower_only"] = True
+            if not uid:
+                uid = edge_fragment(d,self.zones,self.inside)
+                if uid:
+                    d["edge_only"] = True
             if not uid or uid in reserved or statuses[uid] in ("occupied","blocked"):
                 continue
             if any(same_body(d["bbox"],other.get("bbox")) and other.get("zone_candidate") not in (None,uid)
@@ -242,10 +291,15 @@ class StallReview:
             d = items[0]
             d.update(zone_candidate=uid,zone_basis="partial-body")
             hits[uid] = d["bbox"]
-            self.notes[uid] = "車体下部で照合" if d.get("lower_only") else "部分車体で照合"
+            self.notes[uid] = ("車体端で照合" if d.get("edge_only") else
+                               "車体下部で照合" if d.get("lower_only") else "部分車体で照合")
             partial.add(uid)
+        for d in self.visible:
+            for key in d.get("zone_touched",()):
+                self.contacts.setdefault(key,[]).append(d.get("zone_candidate"))
         # Recheck a missed scan against a stationary, independently tracked vehicle.
         # A previously confirmed anchor is required. A stale box alone never counts.
+        used_tracks = set()
         for uid in sorted(self.confirmed - hits.keys()):
             if uid not in self.pending or statuses[uid] in ("occupied","blocked"):
                 continue
@@ -254,7 +308,9 @@ class StallReview:
                 continue
             candidates = [v for v in main if v.get("zone_candidate") in (None,uid)
                           and v["lower_uid"] in (None,uid)
-                          and (v.get("zone_candidate")==uid or v["lower_uid"]==uid)
+                          and (v.get("zone_candidate")==uid or v["lower_uid"]==uid
+                               or anchored_track(v,uid,entry[3]))
+                          and v.get("track_id") not in used_tracks
                           and v.get("track_id") is not None and v.get("confidence",0)>=self.minimum
                           and (v.get("demo_stopped") or v.get("stationary"))
                           and not v.get("demo_moving") and not v.get("departing_space")
@@ -263,6 +319,10 @@ class StallReview:
             if len(candidates) != 1:
                 continue
             current = candidates[0]
+            if anchored_track(current,uid,entry[3]) and any(
+                    other != uid and other in self.pending and anchored_track(current,other,self.pending[other][3])
+                    for other in self.confirmed):
+                continue
             def duplicates_hit(box):
                 if not same_body(current["bbox"],box):
                     return False
@@ -270,7 +330,8 @@ class StallReview:
                 other["lower_uid"] = lower_zone(other,self.zones,self.inside)
                 return not distinct(current,other)
             if not any(duplicates_hit(box) for box in hits.values()):
-                hits[uid] = candidates[0]["bbox"]
+                used_tracks.add(current["track_id"])
+                hits[uid] = current["bbox"]
                 self.notes[uid] = "全景の静止車両で再確認"
         self.last_hits = set(hits)
         old_confirmed = self.confirmed.copy()
@@ -312,6 +373,8 @@ class StallReview:
         dx = (a[0]+a[2]-b[0]-b[2])/2
         dy = (a[1]+a[3]-b[1]-b[3])/2
         # Compare to the original anchor, never to a drifting frame-to-frame box.
+        if min(a[2]-a[0],a[3]-a[1]) <= 20 and hypot(dx,dy) <= 1.5:
+            return (box_iou(a,b) or 0) >= .40
         return ((box_iou(a,b) or 0) >= (.50 if parked else .60)
                 and hypot(dx/(a[2]-a[0]),dy/(a[3]-a[1])) <= (.20 if parked else .16))
 
@@ -398,6 +461,7 @@ class StallReview:
             self.last_hits.clear()
             self.visible.clear()
             self.notes.clear()
+            self.contacts.clear()
             self.last = None
         elif self.executor:
             result = self._poll(frame,now)

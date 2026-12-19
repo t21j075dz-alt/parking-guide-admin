@@ -30,3 +30,28 @@ class VirtualSensorTests(unittest.TestCase):
         uid,touched,_=sensor_candidate(d,self.zones,inside)
         self.assertIsNone(uid)
         self.assertIn("a",touched)
+
+    def test_optimal_assignment_and_close_alternatives(self):
+        from vehicle_zone import _joint_choices
+        self.assertEqual(_joint_choices([{"a":.90},{"a":.80,"b":.76}]),{0:"a",1:"b"})
+        self.assertEqual(_joint_choices([{"a":.8,"b":.81},{"a":.82,"b":.81}]),{})
+        self.assertEqual(_joint_choices([{"a":.7,"b":.7},{"b":.8,"c":.8},{"a":.98}]),
+                         {0:"b",1:"c",2:"a"})
+
+    def test_large_assignment(self):
+        from vehicle_zone import _joint_choices
+        rows = [{str(i):.9,str(i+1):.55} for i in range(12)]
+        self.assertEqual(_joint_choices(rows),{i:str(i) for i in range(12)})
+
+    def test_ambiguous_vehicle_with_supported_neighbour(self):
+        from vehicle_zone import sensor_matches
+        zones = {uid:[(.1,y),(.3,y),(.3,y+.1),(.1,y+.1)]
+                 for uid,y in (("far",.45),("near",.55))}
+        far,near = [self.detection([120,y,280,y+300]) for y in (250,340)]
+        def winners(items):
+            return [uid for uid,_,_ in sensor_matches(items,zones,inside)]
+        self.assertEqual(winners([near]),[None])
+        self.assertEqual(winners([near,far]),["near","far"])
+        self.assertEqual(winners([far,near]),["far","near"])
+        self.assertEqual(winners([near,near]),[None,None])
+        self.assertEqual(winners([dict(far,confidence=.1),near])[1],None)

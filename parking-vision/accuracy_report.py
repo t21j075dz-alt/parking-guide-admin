@@ -11,7 +11,7 @@ FILE = "accuracy.csv"
 STATUS = {"occupied":"駐車中", "available":"空き", "blocked":"障害物", "unknown":"未確認"}
 PHASE = {"parking_in":"入庫中","exiting":"出庫中","stopped":"停車中","available":"空き","unknown":"未確認"}
 HEADER = ("記録日時","入力","カメラ","周回","経過秒","記録区分","区画ID","区画名","判定結果","録画動作",
-          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）")
+          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先")
 
 
 def safe(value):
@@ -87,14 +87,16 @@ class AccuracyReport:
             else:
                 reason = "区画に対応する候補なし"
             note = ""
+            contact_count = assigned = ""
             if review and not dark and not review.warning and uid in review.checked:
                 note = review.notes.get(uid,"")
-                if uid in review.last_hits and note in ("センサー競合","隣接区画に割当"):
-                    note = "センサーで照合"
+                contacts = review.contacts.get(uid,[])
+                contact_count = len(contacts)
+                assigned = "、".join(sorted(short_label(k,self.names) if k else "未割当" for k in contacts))
             age = round(max(0,review.last-pending[1]),3) if pending and review.last is not None else ""
             self.writer.writerow(prefix+[safe(uid),safe(short_label(uid,self.names)),result,
                 PHASE.get(phases.get(uid),""),safe(reason),OBJECT_NAMES.get(item.get("name"),""),
-                item.get("confidence",""),count,duration,"","",safe(note),age])
+                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned)])
         self.stream.flush()
         self.last = key
 
