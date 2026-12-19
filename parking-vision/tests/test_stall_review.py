@@ -46,6 +46,50 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(set(states.values()),{"unknown" if t<5 else "occupied"})
             self.assertEqual(set(phases.values()),{"unknown" if t<5 else "stopped"})
 
+    def test_known_vacancy_recovers_after_transient_contact(self):
+        self.run_frame(0,"available")
+        self.boxes.clear()
+        for t in (1,2,3,4):
+            self.assertEqual(self.run_frame(t,"available")[0]["A-1"],"unknown")
+        self.assertEqual(self.run_frame(5,"available")[0]["A-1"],"available")
+        self.assertEqual(self.run_frame(6,"unknown")[0]["A-1"],"unknown")
+
+    def test_no_vacancy_after_parked_vehicle_disappears(self):
+        for t in range(6):
+            self.run_frame(t,"available")
+        self.boxes.clear()
+        for t in range(6,20):
+            self.assertNotEqual(self.run_frame(t,"available")[0]["A-1"],"available")
+        self.assertEqual(self.run_frame(20,"available",departures=["A-1"])[0]["A-1"],"available")
+
+    def test_textured_hold_is_bounded_and_cancelled_on_change(self):
+        for change in ("image","movement","timeout","dark"):
+            self.review.reset()
+            self.boxes = fixture()[1][:1]
+            self.frame[36:81,32:56] = 225
+            for t in range(6):
+                self.run_frame(t)
+            self.boxes.clear()
+            for t in range(6,11):
+                self.assertEqual(self.run_frame(t)[0]["A-1"],"occupied")
+            self.assertIn("A-1",self.review.visual_hold)
+            if change=="image":
+                self.frame[:]=0
+            main = [dict(zone_candidate="A-1",demo_moving=True)] if change=="movement" else []
+            t = 13.1 if change=="timeout" else 11
+            self.assertEqual(self.run_frame(t,main=main,dark=change=="dark")[0]["A-1"],"unknown")
+
+    def test_focused_crops_are_bounded(self):
+        self.run_frame(0)
+        self.boxes.clear()
+        self.run_frame(1)
+        first = self.review.focus
+        self.assertEqual(len(first),2)
+        self.run_frame(2)
+        self.assertTrue(set(first).isdisjoint(self.review.focus))
+        self.review.reset()
+        self.assertFalse(self.review.focus)
+
     def test_loss_does_not_mean_free(self):
         for t in range(6):
             self.run_frame(t)
@@ -276,3 +320,13 @@ class CrowdedStalls(unittest.TestCase):
             self.assertEqual(far["接触候補の割当先"],"B-16、B-17")
             self.assertEqual(near["区画照合の詳細"],"複数車両の一対一照合")
             self.assertEqual(near["判定結果"],"駐車中")
+
+    def test_zoom_only_evidence_retained_for_confirmation(self):
+        self.cars = [dict(self.cars[0],focused=True)]
+        self.review.focus = ("far",)
+        for t in range(7):
+            states = self.step(t)
+            self.assertIn("far",self.review.focused_last)
+            self.assertIn("far",self.review.focus)
+        self.assertEqual(states["far"],"occupied")
+        self.assertIn("個別拡大",self.review.notes["far"])

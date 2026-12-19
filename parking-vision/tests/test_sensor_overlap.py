@@ -55,3 +55,29 @@ class VirtualSensorTests(unittest.TestCase):
         self.assertEqual(winners([far,near]),["far","near"])
         self.assertEqual(winners([near,near]),[None,None])
         self.assertEqual(winners([dict(far,confidence=.1),near])[1],None)
+
+    def test_replaced_track_can_depart_after_stationary_confirmation(self):
+        machine=RecordedParkingStateMachine(self.zones,geometry_mode="sensor",initially_confirmed_empty_uids=[])
+        for t in range(6):
+            machine.update([self.detection([60,150,440,930])],self.zones,inside,t)
+        self.assertEqual(machine.stalls["a"].phase,"stopped")
+        for t in range(6,15):
+            d = self.detection([60,150,440,930])
+            d["track_id"] = 2
+            machine.update([d],self.zones,inside,t)
+            if t<13:
+                self.assertEqual(machine.stalls["a"].track_id,1)
+        self.assertEqual(machine.stalls["a"].track_id,2)
+        d = self.detection([820,400,980,900])
+        d["track_id"] = 2
+        _,phases = machine.update([d],self.zones,inside,15)
+        self.assertEqual(phases["a"],"exiting")
+        self.assertEqual(machine.update([],self.zones,inside,17)[0]["a"],"available")
+
+    def test_ground_tie_breaker_requires_clear_evidence(self):
+        from vehicle_zone import _ground_scores
+        row={"a":.6,"b":.6}
+        same = _ground_scores(self.detection([220,250,680,780]),row,self.zones,inside)
+        self.assertEqual(same,row)
+        aligned = _ground_scores(self.detection([20,250,560,780]),row,self.zones,inside)
+        self.assertGreater(aligned["a"],aligned["b"])

@@ -24,6 +24,39 @@ def review_windows(zones, width, height):
     return windows
 
 
+def focused_window(poly,w,h):
+    """Keep enough context for tall vehicles, even in a shallow projected bay."""
+    xs,ys = zip(*poly)
+    cx,cy = (max(xs)+min(xs))*w/2,(max(ys)+min(ys))*h/2
+    side = max(96,(max(xs)-min(xs))*w*2.7,(max(ys)-min(ys))*h*3.4)
+    return (max(0,int(cx-.5*side)),max(0,int(cy-.63*side)),
+            min(w,round(cx+.5*side)),min(h,round(cy+.37*side)))
+
+
+def sample_body(frame, box):
+    """Small in-memory descriptor of the central body; never save an image."""
+    if frame is None:
+        return None
+    import cv2
+    x,y,r,b = map(round,box)
+    dx,dy = (r-x)//5,(b-y)//5
+    patch = frame[max(0,y+dy):b-dy,max(0,x+dx):r-dx]
+    if min(patch.shape[:2])<12:
+        return None
+    gray = cv2.cvtColor(cv2.resize(patch,(16,16),interpolation=cv2.INTER_AREA),cv2.COLOR_BGR2GRAY)
+    return gray.astype("float32") if gray.std()>=16 else None
+
+
+def unchanged(frame, box, reference):
+    if reference is None:
+        return False
+    patch = sample_body(frame,box)
+    if patch is None:
+        return False
+    diff = abs(patch-reference)
+    return diff.mean()<=8 and (diff>20).mean()<=.06
+
+
 def same_body(a, b):
     """A visible fragment can be inside another box even when IoU is small."""
     if not a or not b:
@@ -175,10 +208,23 @@ class StallReview:
         self.notes = {}
         self.contacts = {}
 
+        self.focus = ()
+        self.focus_cursor = 0
+        self.focused_last = ()
+        self.appearance = {}
+        self.visual_hold = set()
+        self.occupied_history = set()
+        self.clear_checks = {}
+        self.last_clear_scan = None
+
     def scan(self, frame):
         h,w = frame.shape[:2]
         masked = mask_frame(frame,self.area)
         tiles = review_windows(self.zones,w,h)
+        # Immutable snapshot from the last completed scan. At most one extra batch.
+        focus = self.focus
+        base = len(tiles)
+        tiles.extend((focused_window(self.zones[key],w,h),[key]) for key in focus)
         # Tiled views can split a bus or an entire truck at both ends. Check
         # the whole masked image independently of tracking and stall locations.
         classes = {"car","vehicle","van","truck","bus"}
@@ -191,7 +237,7 @@ class StallReview:
             batch = tiles[start:start+2]
             crops = [masked[y:b,x:r].copy() for (x,y,r,b),_ in batch]
             results = self.model.predict(crops,imgsz=832,conf=.20,verbose=False)
-            for result,((x,y,r,b),ids) in zip(results,batch):
+            for idx,(result,((x,y,r,b),ids)) in enumerate(zip(results,batch),start):
                 checked.update(ids)
                 found = self.boxes(result,w,h,{"car","vehicle","van","truck","bus"},(x,y))
                 for d in filter_detections([dict(d,image_size=(w,h)) for d in found],self.area):
@@ -199,6 +245,11 @@ class StallReview:
                     if ((x and left <= x+2) or (y and top <= y+2)
                             or (r<w and right >= r-2) or (b<h and bottom >= b-2)):
                         continue
+                    if idx>=base:
+                        # The crop itself never decides ownership.
+                        if lower_zone(d,self.zones,self.inside)!=ids[0] and fragment_zone(d,self.zones,self.inside)!=ids[0]:
+                            continue
+                        d["focused"] = True
                     detections.append(d)
         if checked != set(self.zones):
             raise ValueError("全区画の拡大結果がそろいません")
@@ -213,6 +264,8 @@ class StallReview:
             elif (d.get("name") in {"bus","truck"} and duplicate.get("name") not in {"bus","truck"}
                   and d["confidence"] >= max(.45,duplicate["confidence"]-.12)):
                 duplicate.update(name=d["name"],confidence=d["confidence"])
+        for d in unique:
+            d["_signature"] = sample_body(frame,d["bbox"])
         return unique
 
     def observe(self, detections, now, main, statuses):
@@ -333,6 +386,21 @@ class StallReview:
                 used_tracks.add(current["track_id"])
                 hits[uid] = current["bbox"]
                 self.notes[uid] = "全景の静止車両で再確認"
+        self.focused_last = self.focus
+        # Give a zoom-only detection time to pass the stationary test. Keep
+        # one place for other disputed stalls instead of starving the queue.
+        repeat = [d["zone_candidate"] for d in self.visible if d.get("focused")
+                  and d.get("zone_candidate") in hits]
+        targets = [k for k in self.zones if statuses[k] not in ("occupied","blocked") and
+                   (k in self.contacts or k in self.pending or k in repeat) and
+                   (k not in hits or k in repeat) and k not in repeat[:1]]
+        focus = repeat[:1]
+        if targets:
+            offset = self.focus_cursor % len(targets)
+            slots = 2-len(focus)
+            focus.extend((targets[offset:]+targets[:offset])[:slots])
+            self.focus_cursor = offset+slots
+        self.focus = tuple(focus)
         self.last_hits = set(hits)
         old_confirmed = self.confirmed.copy()
         self.confirmed.clear()
@@ -361,10 +429,20 @@ class StallReview:
                     continue
                 reassigned = True
                 break
+            if reassigned:
+                self.appearance.pop(uid,None)
             if reassigned or now-last > evidence_limit(self.pending[uid],parked) or (weak and uid in touched):
                 del self.pending[uid]
             elif parked:
                 self.confirmed.add(uid)
+        for d in self.visible:
+            key = d.get("zone_candidate")
+            signature = d.pop("_signature",None)
+            if key in hits and d["bbox"] == hits[key]:
+                if d.get("focused"):
+                    self.notes[key] = "個別拡大・" + self.notes.get(key,"照合")
+                if key in self.confirmed and signature is not None:
+                    self.appearance[key] = (now,d["bbox"],signature)
         self.uncertain.update(touched)
         self.last = now
 
@@ -439,6 +517,7 @@ class StallReview:
                 self.warning = ""
                 return hits,stamp
             self.confirmed.clear()
+            self.focus = ()
             self.warning = "拡大判定が遅延"
             self.checked.clear()
         if self.last is None or now-self.last >= 1.0:
@@ -462,6 +541,10 @@ class StallReview:
             self.visible.clear()
             self.notes.clear()
             self.contacts.clear()
+            self.appearance.clear()
+            self.clear_checks.clear()
+            self.focus = ()
+            self.focused_last = ()
             self.last = None
         elif self.executor:
             result = self._poll(frame,now)
@@ -469,6 +552,10 @@ class StallReview:
                 self.observe(*result,main,statuses)
         elif self.last is None or now-self.last >= 1.0:
             self.observe(self.scan(frame),now,main,statuses)
+        self.visual_hold.clear()
+        if self.warning or not self.checked:
+            self.appearance.clear()
+            self.clear_checks.clear()
         for uid,entry in list(self.pending.items()):
             expired = now-entry[1] > evidence_limit(entry,uid in self.confirmed)
             conflict = False
@@ -490,19 +577,59 @@ class StallReview:
                 if moving or v.get("night_verified") is False or target not in (None,uid):
                     conflict = True
                     break
+            if conflict:
+                self.appearance.pop(uid,None)
             if expired or conflict:
                 self.notes[uid] = "確認期限超過" if expired else "移動・区画競合"
                 self.pending.pop(uid,None)
                 self.confirmed.discard(uid)
+        fresh_scan = self.last is not None and self.last != self.last_clear_scan
+        self.last_clear_scan = self.last
         for uid in self.zones:
             phase = phases.get(uid) if phases is not None else None
             if uid in departures or phase=="exiting" or statuses[uid] in ("occupied","blocked"):
                 self.pending.pop(uid,None)
                 self.confirmed.discard(uid)
+                self.appearance.pop(uid,None)
+                self.clear_checks.pop(uid,None)
+                if uid in departures or phase=="exiting":
+                    self.occupied_history.discard(uid)
                 if statuses[uid]=="occupied" or uid in departures:
                     self.uncertain.discard(uid)
                 continue
-            if uid in self.confirmed:
+            if uid in self.appearance:
+                stamp,box,ref = self.appearance[uid]
+                # Never refresh the deadline from pixel similarity alone.
+                if (now-stamp>8 or (uid in self.pending and not self.stable(box,self.pending[uid][3],True))
+                        or any((v.get("demo_moving") or v.get("departing_space")
+                        or v.get("night_verified") is False or v.get("zone_candidate") not in (None,uid))
+                        and (v.get("zone_candidate")==uid or same_body(box,v.get("bbox"))) for v in main)
+                        or (uid not in self.confirmed and not unchanged(frame,box,ref))):
+                    self.appearance.pop(uid,None)
+                elif uid not in self.confirmed:
+                    self.visual_hold.add(uid)
+                    self.notes[uid] = "車体画像が一致・一時保持"
+            # A transient contact cannot permanently suppress a verified vacancy.
+            # Never create a vacancy from missing detections or erase a parked car.
+            clear = (statuses[uid]=="available" and uid in self.uncertain
+                     and uid not in self.occupied_history and uid in self.checked
+                     and uid not in self.pending and uid not in self.contacts
+                     and not any(v.get("zone_candidate")==uid or uid in (v.get("zone_touched") or ())
+                                 for v in main))
+            if not clear:
+                self.clear_checks.pop(uid,None)
+            elif fresh_scan:
+                first,last,n = self.clear_checks.get(uid,(self.last,self.last,0))
+                if self.last-last>2.5:
+                    first,n = self.last,0
+                self.clear_checks[uid] = (first,self.last,n+1)
+                if n+1>=3 and self.last-first>=2:
+                    self.uncertain.discard(uid)
+                    self.notes[uid] = "既知の空きを再確認"
+                    self.clear_checks.pop(uid,None)
+            if uid in self.confirmed or uid in self.visual_hold:
+                self.occupied_history.add(uid)
+                self.uncertain.add(uid)
                 statuses[uid] = "occupied"
                 if phases is not None:
                     phases[uid] = "stopped"

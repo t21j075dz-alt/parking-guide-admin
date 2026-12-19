@@ -135,6 +135,21 @@ def _separate_boxes(a,b):
     return (abs(x+r-u-m) >= .40*max(r-x,m-u) or abs(s-n) >= .20*max(s-y,n-v))
 
 
+def _ground_scores(vehicle,row,zones,inside):
+    """Break close multi-car ties only with a unique lower-body majority."""
+    if len(row)<2:
+        return row
+    x,y,r,b = vehicle["bbox"]
+    w,h = vehicle["image_size"]
+    points = [((x+u*(r-x))/w,(y+v*(b-y))/h)
+              for u in (.25,.5,.75) for v in (.72,.86,.95)]
+    votes = {uid:sum(inside(p,zones[uid]) for p in points) for uid in row}
+    first,second = sorted(votes.values(),reverse=True)[:2]
+    if first<6 or second>2:
+        return row
+    return {uid:value+(.20 if votes[uid]==first else 0) for uid,value in row.items()}
+
+
 def sensor_matches(vehicles, zones, inside, joint=None):
     """Resolve competing sensors together without filling unsupported spaces."""
     options = [_sensor_options(d,zones,inside) for d in vehicles]
@@ -183,7 +198,7 @@ def sensor_matches(vehicles, zones, inside, joint=None):
                for k,i in enumerate(group) for j in group[:k]):
             continue
         try:
-            chosen = _joint_choices([edges[i] for i in group])
+            chosen = _joint_choices([_ground_scores(vehicles[i],edges[i],zones,inside) for i in group])
         except ImportError:
             # Minimal offline tools without SciPy retain the conservative local result.
             continue

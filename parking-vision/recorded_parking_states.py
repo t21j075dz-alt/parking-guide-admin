@@ -217,6 +217,7 @@ class RecordedParkingStateMachine:
         self.tracks = {}
         self.last_clock = -1.
         self.events = []
+        self.replacements = {}
 
     def update(self, detections, zones, inside, now):
         now = float(now)
@@ -312,6 +313,26 @@ class RecordedParkingStateMachine:
                         stall.movement_observed = False
             elif stall.phase in ("parking_in", "stopped"):
                 own = tracked_all.get(stall.track_id)
+                # A lost ID alone is not a departure. Rebind only after the
+                # replacement has independently stopped in this very stall.
+                replacement = (self.geometry_mode == "sensor" and stall.phase=="stopped"
+                               and own is None and observation and observation["stopped"]
+                               and not observation["moving"] and observation["confidence"]>=.5
+                               and not any(other.track_id==observation["tid"]
+                                           for other in self.stalls.values() if other is not stall))
+                if replacement:
+                    new_id = observation["tid"]
+                    previous = self.replacements.get(uid)
+                    if not previous or previous[0]!=new_id or now-previous[2]>1.0:
+                        self.replacements[uid] = (new_id,now,now)
+                    elif now-previous[1]>=2:
+                        stall.track_id = new_id
+                        own = tracked_all[new_id]
+                        self.replacements.pop(uid,None)
+                    else:
+                        self.replacements[uid] = (new_id,previous[1],now)
+                else:
+                    self.replacements.pop(uid,None)
                 if own and own["zone"] == uid:
                     stall.last_inside = now
                     stall.outside_started = None
