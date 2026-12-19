@@ -1475,6 +1475,10 @@ def main():
                                   parked_track_ids=parked_ids)
             departures = [event["space_uid"] for event in events
                           if event["phase"] == "exiting" and event.get("space_uid")]
+            for detection in vehicles:
+                ident = detection.get("track_id")
+                record = tracks.vehicles.get(int(ident)) if ident is not None else None
+                detection["departing_space"] = bool(record and record.phase == "parked" and record.outside_since > 0)
             if video_mode:
                 # Camera-independent recorded-video state machine. Time is
                 # derived from the actual source-video frame index, not
@@ -1503,15 +1507,19 @@ def main():
             for detection in vehicles:
                 ident = detection.get("track_id")
                 detection["phase"] = phases.get(int(ident), "untracked") if ident is not None else "untracked"
-                record = tracks.vehicles.get(int(ident)) if ident is not None else None
-                detection["departing_space"] = bool(record and record.phase == "parked" and record.outside_since > 0)
                 if video_mode and ident is not None:
                     matches = [stall.phase for stall in demo_machine.stalls.values() if stall.track_id == int(ident)]
                     detection["recorded_display_phase"] = next((p for p in matches if p in ("exiting","parking_in","stopped")),None)
-            if review is not None:
+            if video_mode or review is not None:
                 for detection in vehicles:
-                    if (detection.get("zone_candidate") in review.confirmed
-                            and detection.get("night_verified") is not False):
+                    uid = detection.get("zone_candidate")
+                    # A track ID can change while the stall is still confirmed.
+                    stopped_here = (video_mode and uid and demo_phases.get(uid) == "stopped"
+                                    and detection.get("demo_zone") == uid and detection.get("demo_stopped"))
+                    if ((stopped_here or (review is not None and uid in review.confirmed))
+                            and detection.get("night_verified") is not False
+                            and not detection.get("departing_space") and not detection.get("demo_moving")
+                            and detection.get("recorded_display_phase") not in ("exiting","parking_in")):
                         detection["recorded_display_phase"] = "stopped"
             diagnostic_recorder.write(
                 vehicles, zones, statuses, track_now,

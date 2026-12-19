@@ -50,9 +50,70 @@ class ReviewTests(unittest.TestCase):
         for t in range(6):
             self.run_frame(t)
         self.boxes.clear()
-        self.assertEqual(set(self.run_frame(6,"available")[0].values()),{"unknown"})
+        self.assertEqual(set(self.run_frame(6,"available")[0].values()),{"occupied"})
+        self.assertEqual(set(self.run_frame(8.6,"available")[0].values()),{"unknown"})
         self.review.reset()
         self.assertEqual(set(self.run_frame(0)[0].values()),{"unknown"})
+
+    def test_nikko_gap_and_recovery(self):
+        from monitor_display import describe
+        # A-18 elapsed timestamps from the report, synthetic geometry.
+        for t in (16,17.1,18.3,19.5,20.6,21.7,23.4):
+            self.run_frame(t)
+        count = self.review.pending["A-1"][2]
+        box = self.boxes.pop(0)
+        car = dict(bbox=box,name="car",stationary=True)
+        states,phases = self.run_frame(24.733,main=[car])
+        self.assertEqual(phases["A-1"],"stopped")
+        self.assertEqual(self.review.pending["A-1"][2],count)
+        shown = self.review.for_display([car],states,24.733)
+        self.assertEqual(describe(shown[0],{},False)[0],"駐車中")
+        self.assertNotIn("zone_candidate",car)
+        self.boxes.insert(0,box)
+        self.assertEqual(self.run_frame(25.767)[0]["A-1"],"occupied")
+        self.assertEqual(self.review.pending["A-1"][2],count+1)
+
+    def test_movement_or_new_zone_cancels_hold(self):
+        for t in range(6):
+            self.run_frame(t)
+        main = [dict(bbox=self.boxes[0],demo_moving=True),
+                dict(bbox=self.boxes[1],zone_candidate="A-3"),
+                dict(bbox=self.boxes[3],departing_space=True)]
+        self.boxes.clear()
+        states,_ = self.run_frame(6,main=main)
+        for key in ("A-1","A-2","A-4"):
+            self.assertEqual(states[key],"unknown")
+        self.assertEqual(states["A-5"],"occupied")
+
+    def test_stationary_box_noise_only_after_confirmation(self):
+        for t in range(6):
+            self.run_frame(t)
+        x,y,r,b = self.boxes[0]
+        self.boxes[0] = (x+13,y,r+13,b)
+        self.assertEqual(self.run_frame(6)[0]["A-1"],"occupied")
+        self.boxes[0] = (x+25,y,r+25,b)
+        self.assertEqual(self.run_frame(7)[0]["A-1"],"unknown")
+
+    def test_csv_records_hold_without_extra_observations(self):
+        import csv
+        from tempfile import TemporaryDirectory
+        from accuracy_report import AccuracyReport
+        for t in range(6):
+            states, phases = self.run_frame(t)
+        with TemporaryDirectory() as folder:
+            report = AccuracyReport(folder,None,{},self.zones,"録画")
+            report.observe(5.8,1,states,phases,[],self.review)
+            self.boxes.clear()
+            states, phases = self.run_frame(6)
+            report.observe(6,1,states,phases,[],self.review)
+            states, phases = self.run_frame(9)
+            report.observe(9,1,states,phases,[],self.review)
+            report.close()
+            with report.path.open(encoding="utf-8-sig") as stream:
+                rows = [r for r in csv.DictReader(stream) if r["区画名"]=="A-1"]
+            self.assertEqual(rows[1]["判定の内訳"],"拡大検出・一時保持")
+            self.assertEqual(rows[1]["拡大確認回数"],rows[0]["拡大確認回数"])
+            self.assertEqual(rows[2]["判定結果"],"未確認")
 
     def test_through_traffic_and_conflicts(self):
         for t in range(7):

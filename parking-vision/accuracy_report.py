@@ -34,7 +34,8 @@ class AccuracyReport:
         self.writer.writerow(HEADER)
 
     def observe(self, seconds, cycle, statuses, phases, vehicles, review, dark=False):
-        signature = (cycle,tuple((statuses.get(k), (phases or {}).get(k)) for k in self.ids))
+        held = review.confirmed - review.last_hits if review else set()
+        signature = (cycle,tuple((statuses.get(k), (phases or {}).get(k), k in held) for k in self.ids))
         key = (seconds,signature)
         # Keep the last observation for the final record even on a short run.
         self.latest = (key,dict(statuses),dict(phases or {}),vehicles,review,dark)
@@ -68,7 +69,7 @@ class AccuracyReport:
             elif pending and uid in review.confirmed:
                 reason = "部分検出" if pending[4] else "拡大検出"
                 if uid not in review.last_hits:
-                    reason += "・一時遮蔽"
+                    reason += "・一時保持"
                 if state != "occupied":
                     reason += "・最終判定待ち"
             elif state == "occupied":
