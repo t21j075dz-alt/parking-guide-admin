@@ -710,6 +710,13 @@ class StallReview:
             self.job = self.executor.submit(self.scan,frame.copy()),now
         return None
 
+    def clear_verified_departure(self,uid):
+        self.occupied_history.discard(uid)
+        self.uncertain.discard(uid)
+        self.appearance.pop(uid,None)
+        self.row_memory.pop(uid,None)
+        self.clear_checks.pop(uid,None)
+
     def check_row(self, uid, frame, now, main, states, phase, dark):
         if uid not in self.memory_keys:
             return

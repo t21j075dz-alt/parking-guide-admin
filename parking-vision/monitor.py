@@ -1509,7 +1509,7 @@ def main():
                 if review is not None:
                     review.apply(frame,video_seconds,monitored_vehicles,statuses,demo_phases,dark)
                 if vacancy is not None:
-                    vacancy.apply(frame, video_seconds, statuses, demo_phases, vehicles, blockers, review, dark)
+                    vacancy.apply(frame, video_seconds, statuses, demo_phases, vehicles, blockers, review, dark, machine=demo_machine)
                 changed = (statuses != previous_statuses
                            or demo_phases != previous_demo_phases)
                 if changed:

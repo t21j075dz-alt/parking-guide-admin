@@ -222,6 +222,11 @@ class RecordedParkingStateMachine:
         self.events = []
         self.replacements = {}
 
+    def clear_verified_departure(self,uid,now):
+        # Recheck the surface every frame. Do not latch AVAILABLE in the tracker.
+        self.stalls[uid] = StallProgress(phase="unknown",last_change=now)
+        self.replacements.pop(uid,None)
+
     def update(self, detections, zones, inside, now):
         now = float(now)
         if now < self.last_clock:
