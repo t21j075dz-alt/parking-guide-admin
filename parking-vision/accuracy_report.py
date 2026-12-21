@@ -11,7 +11,7 @@ FILE = "accuracy.csv"
 STATUS = {"occupied":"駐車中", "available":"空き", "blocked":"障害物", "unknown":"未確認"}
 PHASE = {"parking_in":"入庫中","exiting":"出庫中","stopped":"停車中","available":"空き","unknown":"未確認"}
 HEADER = ("記録日時","入力","カメラ","周回","経過秒","記録区分","区画ID","区画名","判定結果","録画動作",
-          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先","個別拡大の対象","空き判定の根拠")
+          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先","個別拡大の対象","空き判定の根拠","照合画像数","検出枠（左 上 右 下）")
 
 
 def safe(value):
@@ -59,6 +59,8 @@ class AccuracyReport:
             result = STATUS.get(state,"未確認") if uid in self.zones else "未登録"
             pending = review.pending.get(uid) if review and not review.warning and (uid in review.last_hits or uid in review.confirmed) and uid in review.checked else None
             item = candidates.get(uid,{})
+            if review and uid in review.views and uid in supplemental:
+                item = supplemental[uid]
             count = duration = ""
             if pending:
                 item = supplemental.get(uid,item)
@@ -102,10 +104,16 @@ class AccuracyReport:
                 contacts = review.contacts.get(uid,[])
                 contact_count = len(contacts)
                 assigned = "、".join(sorted(short_label(k,self.names) if k else "未割当" for k in contacts))
+            if note.startswith("低信頼・") and state=="unknown":
+                reason = "低信頼・継続確認中" if pending else "低信頼・判定保留"
+            elif note.startswith("低信頼・") and pending and uid in review.confirmed:
+                reason = "複数検出で確認"
             age = round(max(0,review.last-pending[1]),3) if pending and review.last is not None else ""
+            views = review.views.get(uid,"") if review and uid in review.checked and not review.warning else ""
+            box = " ".join(str(round(x)) for x in item.get("bbox",()))
             self.writer.writerow(prefix+[safe(uid),safe(short_label(uid,self.names)),result,
                 PHASE.get(phases.get(uid),""),safe(reason),OBJECT_NAMES.get(item.get("name"),""),
-                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned),focused,safe(evidence)])
+                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned),focused,safe(evidence),views,safe(box)])
         self.stream.flush()
         self.last = key
 

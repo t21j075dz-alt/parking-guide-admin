@@ -2,7 +2,7 @@
 from math import hypot
 from concurrent.futures import ThreadPoolExecutor
 from detection_area import mask_frame, filter_detections
-from vehicle_zone import sensor_matches
+from vehicle_zone import sensor_matches, lower_band, _sensor_options
 from stable_ids import box_iou
 
 
@@ -31,6 +31,13 @@ def focused_window(poly,w,h):
     side = max(96,(max(xs)-min(xs))*w*2.7,(max(ys)-min(ys))*h*3.4)
     return (max(0,int(cx-.5*side)),max(0,int(cy-.63*side)),
             min(w,round(cx+.5*side)),min(h,round(cy+.37*side)))
+
+
+def nikko_groups(zones, labels):
+    from zone_labels import short_label
+    names = {k:short_label(k,labels or {}).upper().replace("-","").replace(" ","") for k in zones}
+    return tuple(tuple(k for k in zones if names[k] in group)
+                 for group in ({"A8","A9","A10","A11"},{"A14"},{"B18"}))
 
 
 def sample_body(frame, box):
@@ -177,10 +184,12 @@ def evidence_limit(entry, confirmed):
 
 
 class StallReview:
-    def __init__(self, zones, model, area, inside, boxes, minimum=.35):
+    def __init__(self, zones, model, area, inside, boxes, minimum=.35, nikko_labels=None):
         self.zones, self.model, self.area = zones, model, area
         self.inside, self.boxes = inside, boxes
         self.minimum = max(.35,minimum)
+        self.nikko = nikko_labels is not None
+        self.groups = nikko_groups(zones, nikko_labels) if self.nikko else ((),(),())
         self.executor = None
         self.job = None
         self.reset()
@@ -210,6 +219,8 @@ class StallReview:
 
         self.focus = ()
         self.focus_cursor = 0
+        self.scan_index = 0
+        self.views = {}
         self.focused_last = ()
         self.appearance = {}
         self.visual_hold = set()
@@ -217,19 +228,31 @@ class StallReview:
         self.clear_checks = {}
         self.last_clear_scan = None
 
+    def focus_plan(self):
+        # Keep two crops at most. Reserve a view of the entire stacked row
+        # and rotate the second between edge stalls and the adaptive queue.
+        row,far,edge = self.groups
+        rotation = (far,(),edge,()) if self.focus else (far,edge,())
+        groups = [group for group in (row,rotation[self.scan_index % len(rotation)]) if group]
+        priority = len(groups)
+        groups.extend((k,) for k in self.focus if k not in row+far+edge)
+        return groups[:2],priority
+
     def scan(self, frame):
         h,w = frame.shape[:2]
         masked = mask_frame(frame,self.area)
         tiles = review_windows(self.zones,w,h)
-        # Immutable snapshot from the last completed scan. At most one extra batch.
-        focus = self.focus
         base = len(tiles)
-        tiles.extend((focused_window(self.zones[key],w,h),[key]) for key in focus)
+        groups,priority = self.focus_plan()
+        priority_end = base+priority
+        for group in groups:
+            poly = [p for key in group for p in self.zones[key]]
+            tiles.append((focused_window(poly,w,h),group))
         # Tiled views can split a bus or an entire truck at both ends. Check
         # the whole masked image independently of tracking and stall locations.
         classes = {"car","vehicle","van","truck","bus"}
         wide = self.model.predict([masked],imgsz=1280,conf=.20,verbose=False)[0]
-        detections = [dict(d,image_size=(w,h)) for d in
+        detections = [dict(d,image_size=(w,h),_view="wide") for d in
                       self.boxes(wide,w,h,classes,(0,0))]
         detections = filter_detections(detections,self.area)
         checked = set()
@@ -245,7 +268,13 @@ class StallReview:
                     if ((x and left <= x+2) or (y and top <= y+2)
                             or (r<w and right >= r-2) or (b<h and bottom >= b-2)):
                         continue
-                    if idx>=base:
+                    d["_view"] = (x,y,r,b)
+                    if base<=idx<priority_end:
+                        _,contacts,_ = _sensor_options(d,self.zones,self.inside)
+                        if not contacts.intersection(ids) and lower_zone(d,self.zones,self.inside) not in ids and fragment_zone(d,self.zones,self.inside) not in ids:
+                            continue
+                        d["focused"] = True
+                    elif idx>=base:
                         # The crop itself never decides ownership.
                         if lower_zone(d,self.zones,self.inside)!=ids[0] and fragment_zone(d,self.zones,self.inside)!=ids[0]:
                             continue
@@ -257,14 +286,25 @@ class StallReview:
         unique = []
         for d in sorted(detections,key=lambda v:v["confidence"],reverse=True):
             d["lower_uid"] = lower_zone(d,self.zones,self.inside)
+            if self.nikko:
+                _,contact,_ = _sensor_options(d,self.zones,self.inside)
+                if len(contact)>1:
+                    d["lower_uid"] = lower_band(d,contact,self.zones,self.inside) or d["lower_uid"]
             duplicate = next((s for s in unique if (box_iou(d["bbox"],s["bbox"]) or 0) >= .50
                               and not distinct(d,s)),None)
             if duplicate is None:
+                d["views"] = {d["_view"]}
                 unique.append(d)
-            elif (d.get("name") in {"bus","truck"} and duplicate.get("name") not in {"bus","truck"}
+            else:
+                duplicate["views"].add(d["_view"])
+                if d.get("focused"):
+                    duplicate["focused"] = True
+            if (duplicate is not None and d.get("name") in {"bus","truck"} and duplicate.get("name") not in {"bus","truck"}
                   and d["confidence"] >= max(.45,duplicate["confidence"]-.12)):
                 duplicate.update(name=d["name"],confidence=d["confidence"])
         for d in unique:
+            d["view_count"] = len(d.pop("views"))
+            d.pop("_view")
             d["_signature"] = sample_body(frame,d["bbox"])
         return unique
 
@@ -273,7 +313,14 @@ class StallReview:
         self.visible = []
         self.notes = {}
         self.contacts = {}
+        self.views = {}
         detections = [dict(d) for d in detections]
+        if self.nikko:
+            for d in detections:
+                d["stacked_row"] = True
+                if "lower_uid" not in d:
+                    _,contact,_ = _sensor_options(d,self.zones,self.inside)
+                    d["lower_uid"] = lower_band(d,contact,self.zones,self.inside) or lower_zone(d,self.zones,self.inside)
         for d in detections:
             if "lower_uid" not in d:
                 d["lower_uid"] = lower_zone(d,self.zones,self.inside)
@@ -347,7 +394,25 @@ class StallReview:
             self.notes[uid] = ("車体端で照合" if d.get("edge_only") else
                                "車体下部で照合" if d.get("lower_only") else "部分車体で照合")
             partial.add(uid)
+        # Several boxes from one inference do not count as independent views.
+        # A weak single-view artefact must not accumulate stationary time.
         for d in self.visible:
+            key = d.get("zone_candidate")
+            if self.nikko and key in hits and hits[key]==d["bbox"]:
+                n = d.get("view_count",1)
+                self.views[key] = n
+                if d["confidence"] < .48:
+                    supported = any(v.get("zone_candidate")==key and v.get("confidence",0)>=.35
+                                    and (v.get("stationary") or v.get("demo_stopped"))
+                                    and not v.get("departing_space") and not v.get("demo_moving") and v.get("night_verified") is not False
+                                    and self.stable(d["bbox"],v["bbox"]) for v in main)
+                    if not supported and (n<2 or d["confidence"]<.40):
+                        hits.pop(key)
+                        self.notes[key] = "低信頼・追跡の裏付け待ち" if n>=2 else "低信頼・別画像での裏付けなし"
+                        touched.add(key)
+                    else:
+                        partial.add(key)
+                        self.notes[key] = "低信頼・複数の検出で照合"
             for key in d.get("zone_touched",()):
                 self.contacts.setdefault(key,[]).append(d.get("zone_candidate"))
         # Recheck a missed scan against a stationary, independently tracked vehicle.
@@ -386,12 +451,16 @@ class StallReview:
                 used_tracks.add(current["track_id"])
                 hits[uid] = current["bbox"]
                 self.notes[uid] = "全景の静止車両で再確認"
-        self.focused_last = self.focus
+        groups,_ = self.focus_plan()
+        self.focused_last = tuple(k for group in groups for k in group)
+        self.scan_index += 1
         # Give a zoom-only detection time to pass the stationary test. Keep
         # one place for other disputed stalls instead of starving the queue.
         repeat = [d["zone_candidate"] for d in self.visible if d.get("focused")
                   and d.get("zone_candidate") in hits]
-        targets = [k for k in self.zones if statuses[k] not in ("occupied","blocked") and
+        dedicated = {k for group in self.groups for k in group}
+        repeat = [k for k in repeat if k not in dedicated]
+        targets = [k for k in self.zones if k not in dedicated and statuses[k] not in ("occupied","blocked") and
                    (k in self.contacts or k in self.pending or k in repeat) and
                    (k not in hits or k in repeat) and k not in repeat[:1]]
         focus = repeat[:1]
@@ -478,6 +547,8 @@ class StallReview:
         for d in self.visible:
             uid = d.get("zone_candidate")
             parked = uid in self.confirmed and statuses.get(uid)=="occupied"
+            if self.nikko and not parked and (not uid or uid not in self.last_hits or d["confidence"] < .48):
+                continue
             if not parked and now-self.last > 1.25:
                 continue
             overlap,match = max(((box_iou(d["bbox"],v.get("bbox")) or 0,v)

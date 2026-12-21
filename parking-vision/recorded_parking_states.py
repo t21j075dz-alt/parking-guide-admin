@@ -181,6 +181,8 @@ class StallProgress:
     missing_started: float | None = None
     outside_started: float | None = None
     movement_observed: bool = False
+    strong_since: float | None = None
+    strong_last: float | None = None
     last_change: float = 0.0
     # Only for the optional recorded-video fusion mode:
     # keep a tentative UNKNOWN for one second AFTER uncertainty fades,
@@ -197,10 +199,11 @@ class StallProgress:
 class RecordedParkingStateMachine:
     """Video-only state machine. Output statuses fit existing guide API."""
 
-    def __init__(self, space_uids, geometry_mode="legacy", initially_confirmed_empty_uids=None):
+    def __init__(self, space_uids, geometry_mode="legacy", initially_confirmed_empty_uids=None, verify_entry=False):
         if geometry_mode not in ("legacy", "fusion", "sensor"):
             raise ValueError("geometry_mode must be legacy, fusion or sensor")
         self.geometry_mode = geometry_mode
+        self.verify_entry = verify_entry
         if geometry_mode == "fusion":
             from parking_geometry_fusion import ParkingGeometryFusion
             self.geometry_fusion = ParkingGeometryFusion()
@@ -293,11 +296,22 @@ class RecordedParkingStateMachine:
                                      or now - stall.last_inside > MAX_GAP_SECONDS)
                     if reset_overlap:
                         stall.overlap_started = now
+                        stall.strong_since = stall.strong_last = None
                         stall.movement_observed = False
                     stall.track_id = tid
                     stall.last_inside = now
                     stall.missing_started = None
                     stall.movement_observed |= observation["moving"]
+                    if self.verify_entry:
+                        # Repeated marginal tracker boxes alone must not create
+                        # permanent occupancy. The crop review runs independently.
+                        if observation["confidence"] >= .48:
+                            if stall.strong_last is None or now-stall.strong_last > 3:
+                                stall.strong_since = now
+                            stall.strong_last = now
+                        if (stall.strong_last is None or now-stall.strong_last > 3
+                                or stall.strong_last-stall.strong_since < .5):
+                            continue
                     if observation["stopped"] and now - stall.overlap_started >= ENTRY_SECONDS:
                         stall.set_phase("stopped", now)
                     elif (now - stall.overlap_started >= ENTRY_SECONDS
@@ -383,6 +397,20 @@ class RecordedParkingStateMachine:
                         stall.last_inside = None
                         stall.movement_observed = False
                 # Without prior movement *out*, a lost track alone is never free.
+
+        if self.verify_entry:
+            # A track can settle into the next bay without a measured exit
+            # (e.g. a bouncing sensor assignment). Never retain two owners.
+            for uid,stall in list(self.stalls.items()):
+                if stall.phase not in ("stopped","parking_in","exiting"):
+                    continue
+                current = tracked_all.get(stall.track_id)
+                target = current.get("zone") if current else None
+                if (target and target!=uid and current["stopped"] and not current["moving"]
+                        and self.stalls[target].phase=="stopped"
+                        and self.stalls[target].track_id==stall.track_id):
+                    self.stalls[uid] = StallProgress(phase="unknown",last_change=now)
+                    self.replacements.pop(uid,None)
 
         # a transition-free available stall remains AVAILABLE. A physically
         # visible but unconfirmed car is reported UNKNOWN until 5s.

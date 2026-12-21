@@ -1145,7 +1145,8 @@ def main():
         weights = review_weights(config,primary_classes)
         print(f"【拡大・大型車の再検出】{Path(weights).name}", flush=True)
         review = StallReview(zones, YOLO(weights),
-                             detection_area, inside, detector_boxes, float(config.get("confidence",.35))).background()
+                             detection_area, inside, detector_boxes, float(config.get("confidence",.35)),
+                             nikko_labels=(config.get("space_labels") or {}) if nikko_replay else None).background()
         print(f"【全区画の拡大判定】校正済み {len(zones)}区画",flush=True)
     missing_zones = [uid for uid in config.get("space_uids",[]) if uid not in zones]
     if missing_zones:
@@ -1153,7 +1154,7 @@ def main():
     print(f"【区画位置の判定】{geometry_mode}")
     demo_machine = (RecordedParkingStateMachine(
         zones, geometry_mode=geometry_mode,
-        initially_confirmed_empty_uids=([] if nikko_replay else None))
+        initially_confirmed_empty_uids=([] if nikko_replay else None), verify_entry=nikko_replay and sensor_mode)
         if video_mode else None)
     if video_mode and args.segmentation_tracking:
         print(f"【区画位置の判定】{geometry_mode}（比較実験・クラウド無送信）")
@@ -1303,7 +1304,7 @@ def main():
                     review.reset()
                 demo_machine = RecordedParkingStateMachine(
                     zones, geometry_mode=geometry_mode,
-                    initially_confirmed_empty_uids=([] if nikko_replay else None))
+                    initially_confirmed_empty_uids=([] if nikko_replay else None), verify_entry=nikko_replay and sensor_mode)
                 if box_smoother is not None:
                     box_smoother = DisplayBoxSmoother()
                 tracks = VehicleTracker(config["facility_id"], config["camera_id"],
@@ -1434,6 +1435,9 @@ def main():
             # Map each raw vehicle to the parking area *before* stable ID
             # association. Nighttime reflections and distant parked cars
             # otherwise pollute ID memory and swap with actual incoming cars.
+            if nikko_replay and sensor_mode:
+                for vehicle in vehicles:
+                    vehicle["stacked_row"] = True
             annotate_vehicle_zones(vehicles, zones, inside, frame.shape, sensor_mode=sensor_mode)
             monitored_raw = []
             ignored = []
@@ -1552,6 +1556,11 @@ def main():
             accuracy.observe(track_now if video_mode else now-recording._started,
                              recording.cycle_number+1 if video_mode else 1,
                              statuses, demo_phases, visible, review, dark, vacancy=vacancy)
+            if nikko_replay and sensor_mode:
+                # Retain suppressed track proposals in the CSV, not on the monitor.
+                visible = [v for v in visible if v.get("confidence",0)>=.48
+                           or v.get("recorded_display_phase") in ("stopped","parking_in","exiting")
+                           or (v.get("track_id") is not None and v.get("demo_moving"))]
             annotated = monitor_display.render(
                 annotated_frame, zones, statuses, visible, blockers, phases, labels,
                 detection_area, track_now if video_mode else None,

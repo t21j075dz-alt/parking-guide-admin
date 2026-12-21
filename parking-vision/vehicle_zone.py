@@ -64,7 +64,41 @@ def _sensor_options(detection, zones, inside):
             u = (cx*w-x1)/(x2-x1)
             v = (cy*h-y1)/(y2-y1)
             covered[uid] = fraction - abs(u-.50) - .85*abs(v-.68)
+    # In shallow, stacked bays a roof often covers the complete sensor
+    # behind it. Require an exclusive lower band before breaking that tie.
+    if detection.get("stacked_row") and len(touched)>1:
+        band = lower_band(detection, touched, zones, inside)
+        if band and band in covered and covered[band]>=.32:
+            covered = {band:max(.52,covered[band])}
+        elif band and band not in covered:
+            covered = {}
     return covered, touched, anchor
+
+
+def lower_band(detection, touched, zones, inside):
+    """Identify a single road contact in foreshortened rows, never by label order."""
+    w,h = detection["image_size"]
+    x,y,r,b = detection["bbox"]
+    if min(r-x,b-y)<8:
+        return None
+    points = [((x+u*(r-x))/w,(y+v*(b-y))/h)
+              for v in (.84,.93) for u in (.2,.35,.5,.65,.8)]
+    votes = {uid:sum(inside(p,zones[uid]) for p in points) for uid in touched}
+    ranked = sorted(votes,key=votes.get,reverse=True)
+    if len(ranked)<2 or votes[ranked[0]]<8 or votes[ranked[1]]>1:
+        return None
+    key = ranked[0]
+    xs,ys = zip(*zones[key])
+    sw,sh = (max(xs)-min(xs))*w,(max(ys)-min(ys))*h
+    if not (.35*sw <= r-x <= 1.55*sw and .75*sh <= b-y <= 3.6*sh):
+        return None
+    if not all(inside(points[i],zones[key]) for i in (2,7)):
+        return None
+    if any(uid!=key and min(p[1] for p in zones[uid]) < min(ys)
+           and min(p[0] for p in zones[uid]) <= points[2][0] <= max(p[0] for p in zones[uid])
+           for uid in touched):
+        return key
+    return None
 
 
 def _clear_choice(scores):
