@@ -73,7 +73,7 @@ class AccuracyReport:
             elif state == "blocked":
                 reason = "障害物"
             elif review and uid in review.visual_hold:
-                reason = "車体画像が一致・一時保持"
+                reason = review.notes.get(uid) or "車体画像が一致・一時保持"
             elif pending and uid in review.confirmed:
                 reason = "部分検出" if pending[4] else "拡大検出"
                 if uid not in review.last_hits:
@@ -90,6 +90,8 @@ class AccuracyReport:
                 reason = "暗所のため拡大保留" if dark else review.warning
             elif pending:
                 reason = "部分検出・継続確認中" if pending[4] else "拡大検出・継続確認中"
+            elif evidence and state=="unknown":
+                reason = evidence
             elif item:
                 reason = "区画候補あり・未確定"
             elif review and uid in review.uncertain:

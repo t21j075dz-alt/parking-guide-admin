@@ -64,6 +64,27 @@ def unchanged(frame, box, reference):
     return diff.mean()<=8 and (diff>20).mean()<=.06
 
 
+def visible_remainder(frame, box, reference, foreground):
+    """Compare only unobstructed textured pixels of the previously confirmed car."""
+    import numpy as np
+    current = sample_body(frame,box)
+    if current is None or reference is None:
+        return False
+    x,y,r,b = map(round,box)
+    dx,dy = (r-x)//5,(b-y)//5
+    xx = x+dx+(np.arange(16)+.5)*(r-x-2*dx)/16
+    yy = y+dy+(np.arange(16)+.5)*(b-y-2*dy)/16
+    visible = np.ones((16,16),bool)
+    for l,t,right,bottom in foreground:
+        if bottom<=b+.12*(b-y):
+            continue
+        visible &= ~(((xx>=l-3)&(xx<=right+3))[None,:] & ((yy>=t-3)&(yy<=bottom+3))[:,None])
+    if not .22<=visible.mean()<=.90 or reference[visible].std()<14:
+        return False
+    diff = abs(current[visible]-reference[visible])
+    return diff.mean()<=9 and (diff>22).mean()<=.08
+
+
 def same_body(a, b):
     """A visible fragment can be inside another box even when IoU is small."""
     if not a or not b:
@@ -223,6 +244,7 @@ class StallReview:
         self.views = {}
         self.focused_last = ()
         self.appearance = {}
+        self.row_memory = {}
         self.visual_hold = set()
         self.occupied_history = set()
         self.clear_checks = {}
@@ -595,6 +617,33 @@ class StallReview:
             self.job = self.executor.submit(self.scan,frame.copy()),now
         return None
 
+    def check_row(self, uid, frame, now, main, states, phase, dark):
+        if uid not in self.groups[0]:
+            return
+        if (dark or self.warning or uid not in self.checked or self.last is None
+                or not 0<=now-self.last<=2.5 or phase in ("parking_in","exiting")
+                or states[uid]=="blocked" or any(v.get("zone_candidate")==uid and
+                    (v.get("demo_moving") or v.get("departing_space")) for v in main)):
+            self.row_memory.pop(uid,None)
+            return
+        if uid in self.confirmed and uid in self.last_hits and uid in self.appearance:
+            self.row_memory[uid] = self.appearance[uid]
+        if states[uid]=="occupied" or uid in self.confirmed or uid not in self.row_memory:
+            return
+        stamp,box,ref = self.row_memory[uid]
+        if now-stamp>25 or now<stamp:
+            self.row_memory.pop(uid,None)
+            return
+        front = [v["bbox"] for v in (*main,*self.visible) if v.get("bbox")
+                 and v.get("zone_candidate") not in (None,uid)
+                 and v.get("confidence",0)>=.35 and v.get("night_verified") is not False]
+        if visible_remainder(frame,box,ref,front):
+            self.visual_hold.add(uid)
+            self.notes[uid] = "手前の車両を除き、奥の車体と一致"
+        elif not unchanged(frame,box,ref):
+            self.row_memory.pop(uid,None)
+            self.appearance.pop(uid,None)
+
     def apply(self, frame, now, main, statuses, phases, dark=False, departures=()):
         if self.last is not None and now < self.last:
             self.reset()
@@ -658,6 +707,10 @@ class StallReview:
         self.last_clear_scan = self.last
         for uid in self.zones:
             phase = phases.get(uid) if phases is not None else None
+            if uid in departures:
+                self.row_memory.pop(uid,None)
+            else:
+                self.check_row(uid,frame,now,main,statuses,phase,dark)
             if uid in departures or phase=="exiting" or statuses[uid] in ("occupied","blocked"):
                 self.pending.pop(uid,None)
                 self.confirmed.discard(uid)
@@ -668,7 +721,7 @@ class StallReview:
                 if statuses[uid]=="occupied" or uid in departures:
                     self.uncertain.discard(uid)
                 continue
-            if uid in self.appearance:
+            if uid in self.appearance and uid not in self.visual_hold:
                 stamp,box,ref = self.appearance[uid]
                 # Never refresh the deadline from pixel similarity alone.
                 if (now-stamp>8 or (uid in self.pending and not self.stable(box,self.pending[uid][3],True))

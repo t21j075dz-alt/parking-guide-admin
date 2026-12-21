@@ -1234,7 +1234,7 @@ def main():
                 # 先頭・中間・末尾の映像それぞれに区画を重ねて目視確認。
                 from import_nikko_map_alignment import verify_samples
                 from vacancy_reference import VacancyReference, choices as vacancy_choices
-                vacancy = VacancyReference(zones)
+                vacancy = VacancyReference(zones,detection_area)
                 if control is None:
                     vacancy.register(first_frame, verified_video_empty)
                     verify_samples(args.video, zones, (first_w, first_h), space_labels=config.get("space_labels"), detection_area=detection_area)
@@ -1261,7 +1261,7 @@ def main():
                 print(f"【実演中止】録画と{len(zones)}区画が一致しないため共有しません。")
                 return
             if nikko_replay:
-                print("【日光の初期状態】空きは目視登録した路面との照合または出庫後に判定します。"
+                print("【日光の初期状態】空きは路面の自動確認、登録画像との照合、出庫の検知で判定します。"
                       "動画の映像に基づいて車の入庫・停車・退出を追跡します。")
             else:
                 print("【自宅録画の初期状態】全区画「空き」から開始します。"
