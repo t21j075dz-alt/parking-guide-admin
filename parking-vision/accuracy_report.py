@@ -11,7 +11,7 @@ FILE = "accuracy.csv"
 STATUS = {"occupied":"駐車中", "available":"空き", "blocked":"障害物", "unknown":"未確認"}
 PHASE = {"parking_in":"入庫中","exiting":"出庫中","stopped":"停車中","available":"空き","unknown":"未確認"}
 HEADER = ("記録日時","入力","カメラ","周回","経過秒","記録区分","区画ID","区画名","判定結果","録画動作",
-          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先","個別拡大の対象","空き判定の根拠","照合画像数","検出枠（左 上 右 下）")
+          "判定の内訳","検出候補","候補信頼度","拡大確認回数","位置安定秒","目視正解","調査メモ","区画照合の詳細","最終照合からの秒数（拡大処理時点）","センサー接触候補数","接触候補の割当先","個別拡大の対象","空き判定の根拠","照合画像数","検出枠（左 上 右 下）","重点区画の個別照合")
 
 
 def safe(value):
@@ -113,9 +113,12 @@ class AccuracyReport:
             age = round(max(0,review.last-pending[1]),3) if pending and review.last is not None else ""
             views = review.views.get(uid,"") if review and uid in review.checked and not review.warning else ""
             box = " ".join(str(round(x)) for x in item.get("bbox",()))
+            detail = ""
+            if review and uid in getattr(review,"detail_keys",()) and uid in review.checked and not review.warning and not dark:
+                detail = "車体下部が一致" if uid in review.detail_hits else "車体下部の一致なし"
             self.writer.writerow(prefix+[safe(uid),safe(short_label(uid,self.names)),result,
                 PHASE.get(phases.get(uid),""),safe(reason),OBJECT_NAMES.get(item.get("name"),""),
-                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned),focused,safe(evidence),views,safe(box)])
+                item.get("confidence",""),count,duration,"","",safe(note),age,contact_count,safe(assigned),focused,safe(evidence),views,safe(box),detail])
         self.stream.flush()
         self.last = key
 
